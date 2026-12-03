@@ -1,0 +1,12 @@
+node_modules/
+dist/
+data/
+.e2e-data/
+.npm-cache/
+.test-tmp-*/
+test-results/
+playwright-report/
+*.log
+.DS_Store
+.agents/
+scripts/record-demo.mjs

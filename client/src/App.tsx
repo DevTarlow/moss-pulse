@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { LogSource, RunRequest, RunRow, StepMetrics } from "@shared/types";
+import { BottomDrawer } from "./components/BottomDrawer";
+import { PulsePane } from "./components/PulsePane";
+import { RunnerPane } from "./components/RunnerPane";
+import { TopRibbon, Header } from "./components/TopRibbon";
+import { ToastProvider, useToast } from "./components/Toast";
+import { useHistory } from "./hooks/useHistory";
+import { useLogs } from "./hooks/useLogs";
+import { useModelProps } from "./hooks/useModelProps";
+import { useRunStream } from "./hooks/useRunStream";
+import { useSettings } from "./hooks/useSettings";
+import { useSuites } from "./hooks/useSuites";
+import { useTelemetry } from "./hooks/useTelemetry";
+import { apiSend, errorMessage } from "./lib/api";
+import {
+  buildLabCardMarkdown,
+  copyText,
+  downloadLabCard,
+  labCardFromRunRow,
+  labCardFromSummary,
+  type LabCardData,
+} from "./lib/labCard";
+
+type DrawerTab = "logs" | "history";
+
+function metricsFromRow(row: RunRow): StepMetrics {
+  return {
+    ttftMs: row.ttftMs,
+    promptTps: row.promptTps,
+    decodeTps: row.decodeTps,
+    promptMs: null,
+    predictedMs: null,
+    promptTokens: null,
+    thinkingTokens: row.thinkingTokens ?? 0,
+    outputTokens: row.outputTokens ?? 0,
+    totalTokens: (row.thinkingTokens ?? 0) + (row.outputTokens ?? 0),
+    elapsedMs: 0,
+  };
+}
+
+function PulseApp() {
+  const toast = useToast();
+  const { settings, error: settingsError, save: saveSettings } = useSettings();
+  const { suites, warnings } = useSuites();
+  const baseUrl = settings?.baseUrl ?? null;
+  const { props: modelProps, checking, refresh: refreshModelProps } = useModelProps(baseUrl);
+  const { frame: telemetry, status: telemetryStatus } = useTelemetry();
+  const history = useHistory();
+
+  const notifyHistory = useCallback((): void => {
+    void history.refresh();
+  }, [history.refresh]);
+
+  const run = useRunStream({ onSaved: notifyHistory, onCompleted: notifyHistory });
+  const [compareEnabled, setCompareEnabled] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("history");
+  const [exporting, setExporting] = useState(false);
+  const warnedRef = useRef(false);
+
+  const logs = useLogs(drawerOpen && drawerTab === "logs", settings?.logSource);
+
+  useEffect(() => {
+    if (warnedRef.current) return;
+    const message = settingsError ?? warnings[0] ?? null;
+    if (message) {
+      warnedRef.current = true;
+      toast(message, "error");
+    }
+  }, [settingsError, warnings, toast]);
+
+  const handleSaveBaseUrl = useCallback(
+    async (url: string): Promise<boolean> => {
+      try {
+        await saveSettings({ baseUrl: url });
+        toast("llama-server URL saved.", "success");
+        return true;
+      } catch (error) {
+        toast(errorMessage(error), "error");
+        return false;
+      }
+    },
+    [saveSettings, toast],
+  );
+
+  const handleApplyLogSource = useCallback(
+    async (source: LogSource): Promise<void> => {
+      try {
+        await saveSettings({ logSource: source });
+        toast("Log source updated.", "success");
+      } catch (error) {
+        toast(errorMessage(error), "error");
+      }
+    },
+    [saveSettings, toast],
+  );
+
+  const handleRetryLogs = useCallback((): void => {
+    void apiSend<{ ok: boolean }>("/api/logs/retry", "POST").catch((error: unknown) => {
+      toast(errorMessage(error), "error");
+    });
+  }, [toast]);
+
+  const handlePin = useCallback(
+    async (runId: string): Promise<void> => {
+      try {
+        await history.pin(runId);
+        setCompareEnabled(true);
+        toast("Baseline pinned.", "success");
+      } catch (error) {
+        toast(errorMessage(error), "error");
+      }
+    },
+    [history.pin, toast],
+  );
+
+  const handleUnpin = useCallback(async (): Promise<void> => {
+    try {
+      await history.unpin();
+      toast("Baseline cleared.");
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    }
+  }, [history.unpin, toast]);
+
+  const handleToggleCompare = useCallback((): void => {
+    if (!history.baselineRun) {
+      setDrawerOpen(true);
+      setDrawerTab("history");
+      toast("Pin a past run in history to use it as the comparison baseline.");
+      return;
+    }
+    setCompareEnabled((value) => !value);
+  }, [history.baselineRun, toast]);
+
+  const exportData: LabCardData | null = run.state.summary
+    ? labCardFromSummary(run.state.summary)
+    : history.runs[0]
+      ? labCardFromRunRow(history.runs[0])
+      : null;
+
+  const handleExport = useCallback(async (): Promise<void> => {
+    if (!exportData) {
+      toast("Run the bench before exporting a lab card.", "error");
+      return;
+    }
+    setExporting(true);
+    try {
+      const markdown = buildLabCardMarkdown(exportData);
+      await copyText(markdown);
+      const fileName = await downloadLabCard(exportData);
+      toast(`Lab card copied to clipboard · ${fileName}`, "success");
+    } catch (error) {
+      toast(errorMessage(error), "error");
+    } finally {
+      setExporting(false);
+    }
+  }, [exportData, toast]);
+
+  const handleCopy = useCallback(
+    async (text: string): Promise<void> => {
+      if (!text) return;
+      try {
+        await copyText(text);
+        toast("Output copied.", "success");
+      } catch (error) {
+        toast(errorMessage(error), "error");
+      }
+    },
+    [toast],
+  );
+
+  const handleStart = useCallback(
+    (request: RunRequest): void => {
+      void run.start(request);
+    },
+    [run.start],
+  );
+
+  const isRunning = run.isRunning;
+  const activeStep =
+    run.state.steps[run.state.currentIndex] ?? run.state.steps[run.state.steps.length - 1] ?? null;
+  const displayMetrics: StepMetrics | null = isRunning
+    ? activeStep?.metrics ?? null
+    : run.state.summary?.metrics ?? (history.runs[0] ? metricsFromRow(history.runs[0]) : null);
+  const liveSamples = run.state.steps.flatMap((step) => step.samples);
+  const summarySamples = run.state.summary?.steps.flatMap((step) => step.sparkline) ?? [];
+  const samples = isRunning
+    ? liveSamples
+    : summarySamples.length > 0
+      ? summarySamples
+      : history.runs[0]?.sparkline ?? [];
+  const peaks = run.state.summary?.peaks ?? (history.runs[0]
+    ? {
+        vramMb: history.runs[0].peakVramMb,
+        powerW: history.runs[0].peakPowerW,
+        tempC: history.runs[0].peakTempC,
+      }
+    : null);
+  const stepLabel = isRunning
+    ? run.state.steps.length > 1
+      ? `${activeStep?.label ?? "step"} · ${run.state.currentIndex + 1}/${run.state.steps.length}`
+      : activeStep?.label ?? "single prompt"
+    : run.state.summary
+      ? `last run · ${run.state.summary.suiteName}`
+      : history.runs[0]
+        ? `last saved · ${history.runs[0].promptLabel}`
+        : null;
+
+  return (
+    <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-canvas text-ink">
+      <Header
+        baseUrl={baseUrl ?? ""}
+        modelProps={modelProps}
+        checking={checking}
+        onSaveBaseUrl={handleSaveBaseUrl}
+        onRefresh={refreshModelProps}
+      />
+      <TopRibbon telemetry={telemetry} telemetryStatus={telemetryStatus} modelProps={modelProps} />
+
+      <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:overflow-hidden">
+        <RunnerPane
+          suites={suites}
+          run={run.state}
+          isRunning={isRunning}
+          onStart={handleStart}
+          onStop={run.stop}
+          compareEnabled={compareEnabled}
+          baselineExists={Boolean(history.baselineRun)}
+          onToggleCompare={handleToggleCompare}
+          onExport={() => void handleExport()}
+          exportEnabled={Boolean(exportData)}
+          exporting={exporting}
+          onCopy={(text) => void handleCopy(text)}
+        />
+        <PulsePane
+          metrics={displayMetrics}
+          samples={samples}
+          baselineSamples={history.baselineRun?.sparkline ?? []}
+          baselineRun={history.baselineRun}
+          peaks={peaks}
+          compareEnabled={compareEnabled}
+          running={isRunning}
+          stepLabel={stepLabel}
+          onUnpinBaseline={() => void handleUnpin()}
+        />
+      </main>
+
+      <BottomDrawer
+        open={drawerOpen}
+        onOpenChange={setDrawerOpen}
+        tab={drawerTab}
+        onTabChange={setDrawerTab}
+        logs={logs}
+        logSource={settings?.logSource ?? null}
+        onApplyLogSource={handleApplyLogSource}
+        onRetryLogs={handleRetryLogs}
+        history={history}
+        onPin={(runId) => void handlePin(runId)}
+        onUnpin={() => void handleUnpin()}
+        simulated={telemetry?.simulated ?? false}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <PulseApp />
+    </ToastProvider>
+  );
+}

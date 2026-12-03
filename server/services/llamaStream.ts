@@ -1,0 +1,249 @@
+import { createSseParser } from "../../shared/sse.js";
+import type { Timings, Usage } from "../../shared/types.js";
+import { HttpError } from "./httpError.js";
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface StreamRequest {
+  baseUrl: string;
+  model: string;
+  messages: ChatMessage[];
+  temperature?: number;
+  maxTokens?: number;
+  tools?: unknown[];
+  signal?: AbortSignal;
+}
+
+export interface StreamDelta {
+  content?: string;
+  reasoning?: string;
+}
+
+export interface StreamResult {
+  usage: Usage | null;
+  timings: Timings | null;
+  finishReason: string | null;
+  warnings: string[];
+}
+
+export interface StreamHandlers {
+  onDelta(delta: StreamDelta): void;
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readText(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function toNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+export function normalizeUsage(raw: unknown): Usage | null {
+  if (!isRecord(raw)) return null;
+  return {
+    promptTokens: toNumber(raw.prompt_tokens ?? raw.promptTokens),
+    completionTokens: toNumber(raw.completion_tokens ?? raw.completionTokens),
+    totalTokens: toNumber(raw.total_tokens ?? raw.totalTokens),
+  };
+}
+
+export function normalizeTimings(raw: unknown): Timings | null {
+  if (!isRecord(raw)) return null;
+  return {
+    promptMs: toNumber(raw.prompt_ms ?? raw.promptMs),
+    promptPerSecond: toNumber(raw.prompt_per_second ?? raw.promptPerSecond),
+    predictedMs: toNumber(raw.predicted_ms ?? raw.predictedMs),
+    predictedPerSecond: toNumber(raw.predicted_per_second ?? raw.predictedPerSecond),
+    promptN: toNumber(raw.prompt_n ?? raw.promptN),
+    predictedN: toNumber(raw.predicted_n ?? raw.predictedN),
+  };
+}
+
+interface StreamState {
+  usage: Usage | null;
+  timings: Timings | null;
+  finishReason: string | null;
+  warnings: string[];
+  sawContent: boolean;
+  malformedChunks: number;
+}
+
+function handlePayload(payload: unknown, state: StreamState, handlers: StreamHandlers): void {
+  if (!isRecord(payload)) return;
+
+  const usage = normalizeUsage(payload.usage);
+  if (usage) state.usage = usage;
+  const timings = normalizeTimings(payload.timings);
+  if (timings) state.timings = timings;
+
+  const choices = Array.isArray(payload.choices) ? payload.choices : [];
+  const choice = choices.map((entry) => (isRecord(entry) ? entry : null)).find((entry) => entry !== null);
+  if (!choice) return;
+
+  const delta = isRecord(choice.delta) ? choice.delta : null;
+  const message = isRecord(choice.message) ? choice.message : null;
+  const reasoning = readText(delta?.reasoning_content ?? delta?.reasoning ?? message?.reasoning_content);
+  const content = readText(delta?.content ?? message?.content);
+  if (reasoning) {
+    state.sawContent = true;
+    handlers.onDelta({ reasoning });
+  }
+  if (content) {
+    state.sawContent = true;
+    handlers.onDelta({ content });
+  }
+  if (typeof choice.finish_reason === "string" && choice.finish_reason) {
+    state.finishReason = choice.finish_reason;
+  }
+}
+
+function buildBody(request: StreamRequest): string {
+  const body: Record<string, unknown> = {
+    model: request.model,
+    messages: request.messages,
+    stream: true,
+    stream_options: { include_usage: true },
+  };
+  if (request.temperature !== undefined) body.temperature = request.temperature;
+  if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
+  if (request.tools && request.tools.length > 0) body.tools = request.tools;
+  return JSON.stringify(body);
+}
+
+function statusError(status: number, detail: string): HttpError {
+  const snippet = detail.replace(/\s+/g, " ").trim().slice(0, 400);
+  return new HttpError(
+    502,
+    "llama_error",
+    `llama-server responded with HTTP ${status}${snippet ? `: ${snippet}` : ""}`,
+  );
+}
+
+export async function streamChatCompletion(
+  request: StreamRequest,
+  handlers: StreamHandlers,
+): Promise<StreamResult> {
+  const url = `${request.baseUrl}/v1/chat/completions`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body: buildBody(request),
+      signal: request.signal,
+    });
+  } catch (error) {
+    throw toNetworkError(error);
+  }
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw statusError(response.status, detail);
+  }
+
+  const contentType = response.headers.get("content-type") ?? "";
+  const state: StreamState = {
+    usage: null,
+    timings: null,
+    finishReason: null,
+    warnings: [],
+    sawContent: false,
+    malformedChunks: 0,
+  };
+
+  if (!contentType.includes("text/event-stream") || !response.body) {
+    // The server ignored stream:true and returned a single JSON completion.
+    const payload: unknown = await response.json().catch(() => null);
+    handlePayload(payload, state, handlers);
+    if (!state.sawContent && !state.finishReason) {
+      throw new HttpError(502, "llama_stream_empty", "llama-server returned an empty completion.");
+    }
+    return {
+      usage: state.usage,
+      timings: state.timings,
+      finishReason: state.finishReason,
+      warnings: state.warnings,
+    };
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parser = createSseParser();
+  let sawDone = false;
+
+  const consume = (messages: ReturnType<typeof parser.push>): void => {
+    for (const message of messages) {
+      const data = message.data.trim();
+      if (!data) continue;
+      if (data === "[DONE]") {
+        sawDone = true;
+        continue;
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        state.malformedChunks += 1;
+        continue;
+      }
+      handlePayload(payload, state, handlers);
+    }
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      consume(parser.push(decoder.decode(value, { stream: true })));
+    }
+    consume(parser.push(decoder.decode()));
+    consume(parser.end());
+  } catch (error) {
+    throw toNetworkError(error);
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (state.malformedChunks > 0) {
+    state.warnings.push(`Ignored ${state.malformedChunks} malformed stream chunk(s).`);
+  }
+  if (!state.sawContent && !state.finishReason && !state.usage) {
+    throw new HttpError(502, "llama_stream_empty", "llama-server streamed no tokens.");
+  }
+  if (!sawDone && !state.finishReason && !state.usage) {
+    state.warnings.push("Stream ended without [DONE] or finish_reason.");
+  }
+  return {
+    usage: state.usage,
+    timings: state.timings,
+    finishReason: state.finishReason,
+    warnings: state.warnings,
+  };
+}
+
+function toNetworkError(error: unknown): Error {
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) return error;
+  if (error instanceof HttpError) return error;
+  return new HttpError(
+    502,
+    "llama_unreachable",
+    `Could not reach llama-server: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}

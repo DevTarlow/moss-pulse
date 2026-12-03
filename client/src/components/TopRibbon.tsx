@@ -1,0 +1,287 @@
+import { useEffect, useState } from "react";
+import type { ModelProps, TelemetryFrame } from "@shared/types";
+import type { TelemetryStatus } from "../hooks/useTelemetry";
+import { formatNumber, percent } from "../lib/format";
+import { RefreshIcon, SprigMark } from "./Icons";
+import { IconButton, Meter, StatusDot } from "./ui";
+
+interface HeaderProps {
+  baseUrl: string;
+  modelProps: ModelProps | null;
+  checking: boolean;
+  onSaveBaseUrl: (url: string) => Promise<boolean>;
+  onRefresh: () => void;
+}
+
+function ConnectionPill({
+  status,
+  checking,
+}: {
+  status: ModelProps["status"] | "unknown";
+  checking: boolean;
+}) {
+  const resolved = checking && status === "unknown" ? "checking" : status;
+  const config = {
+    online: { label: "Online", className: "border-moss/35 bg-moss-soft text-moss", dot: "moss" as const, pulse: false },
+    degraded: { label: "Partial", className: "border-ember/30 bg-ember-soft text-ember", dot: "ember" as const, pulse: false },
+    offline: { label: "Offline", className: "border-ember/30 bg-ember-soft text-ember", dot: "ember" as const, pulse: false },
+    checking: { label: "Checking", className: "border-line bg-surface text-ink-muted", dot: "muted" as const, pulse: true },
+    unknown: { label: "Waiting", className: "border-line bg-surface text-ink-muted", dot: "line" as const, pulse: true },
+  }[resolved];
+
+  return (
+    <span
+      className={`inline-flex h-8 items-center gap-2 rounded-[7px] border px-2.5 font-mono text-[10px] uppercase tracking-[0.12em] ${config.className}`}
+      aria-live="polite"
+    >
+      <StatusDot tone={config.dot} pulse={config.pulse} />
+      {config.label}
+    </span>
+  );
+}
+
+export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh }: HeaderProps) {
+  const [draft, setDraft] = useState(baseUrl);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setDraft(baseUrl);
+  }, [baseUrl]);
+
+  const commit = async (): Promise<void> => {
+    const next = draft.trim();
+    if (!next || next === baseUrl) {
+      setDraft(baseUrl);
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await onSaveBaseUrl(next);
+      if (!saved) setDraft(baseUrl);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <header className="flex items-center justify-between gap-5 border-b border-line px-5 py-3 sm:px-6">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-moss">
+          <SprigMark className="h-[21px] w-[21px]" />
+        </span>
+        <div className="min-w-0">
+          <h1 className="truncate font-display text-[26px] leading-none tracking-[-0.015em] text-ink">Moss Pulse</h1>
+          <p className="eyebrow mt-1.5 truncate text-[9px]">Local inference telemetry · lab bench</p>
+        </div>
+      </div>
+
+      <div className="flex min-w-0 items-center gap-2">
+        <label className="hidden items-center gap-2 md:flex">
+          <span className="eyebrow whitespace-nowrap text-[9px]">llama-server</span>
+          <input
+            type="url"
+            spellCheck={false}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => void commit()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void commit();
+              }
+              if (event.key === "Escape") {
+                setDraft(baseUrl);
+                event.currentTarget.blur();
+              }
+            }}
+            aria-label="llama-server URL"
+            className="h-8 w-[220px] rounded-[7px] border border-line bg-surface px-2.5 font-mono text-[11px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-moss/50"
+            placeholder="http://127.0.0.1:8080"
+          />
+        </label>
+        <ConnectionPill status={modelProps?.status ?? "unknown"} checking={checking || saving} />
+        <IconButton label="Re-check llama-server" onClick={onRefresh} disabled={checking}>
+          <RefreshIcon className={checking ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
+        </IconButton>
+      </div>
+    </header>
+  );
+}
+
+function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
+  const model = modelProps?.model ?? null;
+  return (
+    <div className="flex min-w-0 flex-col justify-center gap-1.5 px-5 py-3.5 sm:px-6">
+      <div className="flex items-center gap-2">
+        <span className="eyebrow">Model</span>
+        {modelProps?.status === "degraded" ? (
+          <span className="chip border-ember/30 text-ember">partial props</span>
+        ) : null}
+      </div>
+      {model ? (
+        <>
+          <div className="truncate font-mono text-[13px] text-ink" title={model.path ?? model.name}>
+            {model.name}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="chip" title="Quantization detected from the model filename">
+              {model.quant ?? "quant ?"}
+            </span>
+            <span className="chip">{model.nCtx ? `ctx ${model.nCtx.toLocaleString("en-US")}` : "ctx ?"}</span>
+            <span className="chip">
+              {model.chatTemplate.present ? model.chatTemplate.family ?? "template" : "no template"}
+            </span>
+            {model.chatTemplate.supportsTools ? <span className="chip border-moss/30 text-moss">tools</span> : null}
+          </div>
+        </>
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">
+          <StatusDot tone={modelProps?.status === "offline" ? "ember" : "line"} pulse={!modelProps} />
+          <span className="truncate text-[12px] text-ink-muted">
+            {modelProps
+              ? modelProps.status === "offline"
+                ? "No model reported by llama-server"
+                : "Waiting for model metadata"
+              : "Scanning llama-server…"}
+          </span>
+        </div>
+      )}
+      {modelProps?.error ? (
+        <span className="truncate font-mono text-[9.5px] text-ink-faint" title={modelProps.error}>
+          {modelProps.error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function GpuZone({ frame, status }: { frame: TelemetryFrame | null; status: TelemetryStatus }) {
+  const gpu = frame?.gpu ?? null;
+  const vramRatio =
+    gpu?.vramUsedMb !== null && gpu?.vramUsedMb !== undefined && gpu.vramTotalMb
+      ? gpu.vramUsedMb / gpu.vramTotalMb
+      : null;
+
+  return (
+    <div className="flex min-w-0 flex-col justify-center gap-2 px-5 py-3.5 sm:px-6">
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="eyebrow">GPU</span>
+          {frame?.simulated ? <span className="chip border-ember/30 text-ember">demo</span> : null}
+        </div>
+        <span className="truncate font-mono text-[9.5px] text-ink-faint" title={gpu?.name ?? ""}>
+          {status === "dropped"
+            ? "telemetry stream offline"
+            : !gpu
+              ? "waiting for telemetry"
+              : gpu.available
+                ? gpu.name ?? "gpu"
+                : "nvidia-smi unavailable"}
+        </span>
+      </div>
+
+      {!gpu || !gpu.available ? (
+        <div className="flex min-h-[46px] items-center gap-2.5">
+          <StatusDot tone="ember" />
+          <div className="min-w-0">
+            <div className="truncate text-[12px] text-ink-muted">GPU telemetry unavailable · CPU-only mode</div>
+            {gpu?.reason ? (
+              <div className="truncate font-mono text-[9.5px] text-ink-faint" title={gpu.reason}>
+                {gpu.reason}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-x-5 gap-y-2.5 sm:grid-cols-4">
+          <Meter
+            label="Utilization"
+            value={gpu.utilizationPct === null ? "—" : `${Math.round(gpu.utilizationPct)}%`}
+            percent={gpu.utilizationPct}
+          />
+          <Meter
+            label="VRAM"
+            value={`${formatNumber(gpu.vramUsedMb)} / ${formatNumber(gpu.vramTotalMb)} MB`}
+            percent={percent(gpu.vramUsedMb, gpu.vramTotalMb)}
+            warning={vramRatio !== null && vramRatio > 0.95}
+          />
+          <Meter
+            label="Power"
+            value={
+              gpu.powerW === null
+                ? "—"
+                : gpu.powerLimitW
+                  ? `${formatNumber(gpu.powerW)} / ${formatNumber(gpu.powerLimitW)} W`
+                  : `${formatNumber(gpu.powerW)} W`
+            }
+            percent={percent(gpu.powerW, gpu.powerLimitW)}
+          />
+          <Meter
+            label="Temp"
+            value={gpu.tempC === null ? "—" : `${formatNumber(gpu.tempC)} °C`}
+            percent={percent(gpu.tempC, 100)}
+            warning={(gpu.tempC ?? 0) > 80}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SystemZone({ frame }: { frame: TelemetryFrame | null }) {
+  const system = frame?.system ?? null;
+  return (
+    <div className="flex min-w-0 flex-col justify-center gap-2 px-5 py-3.5 sm:px-6">
+      <div className="flex items-center justify-between gap-3">
+        <span className="eyebrow">System</span>
+        <span className="font-mono text-[9.5px] text-ink-faint">
+          {system ? `${system.cpuCount} threads` : "waiting"}
+        </span>
+      </div>
+      {system ? (
+        <div className="grid grid-cols-3 gap-x-5">
+          <Meter label="CPU" value={`${Math.round(system.cpuPct)}%`} percent={system.cpuPct} />
+          <Meter
+            label="RAM"
+            value={`${system.ramUsedGb.toFixed(1)} / ${system.ramTotalGb.toFixed(1)} GB`}
+            percent={percent(system.ramUsedGb, system.ramTotalGb)}
+          />
+          <Meter
+            label="Swap"
+            value={`${system.swapUsedGb.toFixed(1)} / ${system.swapTotalGb.toFixed(1)} GB`}
+            percent={percent(system.swapUsedGb, system.swapTotalGb)}
+          />
+        </div>
+      ) : (
+        <div className="flex min-h-[46px] items-center gap-2">
+          <StatusDot tone="line" pulse />
+          <span className="text-[12px] text-ink-muted">Sampling /proc…</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function TopRibbon({
+  telemetry,
+  telemetryStatus,
+  modelProps,
+}: {
+  telemetry: TelemetryFrame | null;
+  telemetryStatus: TelemetryStatus;
+  modelProps: ModelProps | null;
+}) {
+  return (
+    <section className="grid border-b border-line bg-canvas/80 lg:grid-cols-[1.05fr_1.6fr_1fr]">
+      <div className="min-w-0 lg:border-r lg:border-line">
+        <ModelZone modelProps={modelProps} />
+      </div>
+      <div className="min-w-0 border-t border-line lg:border-t-0 lg:border-r">
+        <GpuZone frame={telemetry} status={telemetryStatus} />
+      </div>
+      <div className="min-w-0 border-t border-line lg:border-t-0">
+        <SystemZone frame={telemetry} />
+      </div>
+    </section>
+  );
+}

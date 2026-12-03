@@ -102,6 +102,16 @@ Simulated data is labelled with `DEMO` chips. Demo state lives in
 `data/demo/`, so it never mixes with real runs. Use `MOCK_LLAMA_PORT` and
 `MOCK_LLAMA_TPS` to change the mock server's port or token pacing.
 
+## Demo recordings
+
+1.0x captures against MiniCPM5-15B-A2.5B-Q4_K_M on `llama.cpp`. The MP4s are
+hosted on the [Releases page](https://github.com/DevTarlow/moss-pulse/releases/tag/demo-videos)
+rather than in the clone:
+
+- [Runtime demo · 262k context](https://github.com/DevTarlow/moss-pulse/releases/download/demo-videos/moss-pulse-demo-262k.mp4)
+- [Runtime demo · 32k context](https://github.com/DevTarlow/moss-pulse/releases/download/demo-videos/moss-pulse-demo-32k.mp4)
+- [Core Lab v1 suite run · 256k context](https://github.com/DevTarlow/moss-pulse/releases/download/demo-videos/moss-pulse-core-lab-256k.mp4)
+
 ## Production build
 
 ```bash
@@ -205,7 +215,7 @@ suites/          JSON lab suites (core-lab-v1.json ships by default)
 scripts/         dev / demo / mock llama-server / e2e harness
 tests/           Vitest unit + integration tests
 e2e/             Playwright end-to-end and screenshot specs
-screenshots/     captured instrument screens, demo videos (videos/<model>/ctx-<size>/), and an exported lab card
+screenshots/     captured instrument screens and an exported lab card (demo videos are hosted as release assets)
 ```
 
 The UI uses Inter for labels, Playfair Display for the Moss Pulse title and
@@ -217,7 +227,7 @@ fetched from a CDN.
 ```bash
 npm run typecheck    # server (NodeNext), client (bundler), tests — all noEmit
 npm test             # 51 Vitest tests: parsers, splitter, expect, DB, settings, stream, runner, routes
-npm run test:e2e     # build + Playwright: 12 tests against a mock llama-server
+npm run test:e2e     # build + Playwright: 13 tests against a mock llama-server
 npm run test:e2e:live # Playwright live smoke test against http://127.0.0.1:4173 (or MOSS_PULSE_LIVE_URL)
 npm run verify       # typecheck + tests + build + Playwright
 ```
@@ -226,7 +236,13 @@ The Playwright suite starts its own app (`:4175`) and mock `llama-server`
 (`:18080`), then verifies the ribbon, single-prompt thinking split, the 3-step
 suite, stop handling, Markdown clipboard + PNG download, baseline ghost overlay,
 history sorting, log tail, offline→online recovery, and mobile/keyboard navigation. It also writes
-`screenshots/pulse-*.png` and `screenshots/lab-card.png`.
+`screenshots/pulse-*.png` and `screenshots/lab-card.png`. One test drops the
+telemetry SSE connection and checks that the UI reconnects and refills the GPU
+strip.
+
+CI runs `npm run verify` on every push and pull request (GitHub Actions, bundled
+Chromium, mock `llama-server`). Live runs stay opt-in through
+`MOSS_PULSE_LIVE_URL`, so the live specs are skipped in CI.
 
 The suite defaults to Playwright's **system Chrome** channel because a cached
 browser revision may not match; set `MOSS_PULSE_PW_CHANNEL=bundled` to use
@@ -234,8 +250,8 @@ Playwright's downloaded Chromium instead.
 
 ### Verified on this machine
 
-- `tsc` for all three projects, 45 Vitest tests, production build: pass.
-- 9 Playwright tests against the mock server: pass (screenshots included).
+- `tsc` for all three projects, 51 Vitest tests, production build: pass.
+- 13 Playwright tests against the mock server: pass (screenshots included).
 - A real `llama-server` (llama.cpp `b12965`, MiniCPM5-15B Q4_K_M, 32k context) on
   `http://127.0.0.1:8080` was discovered automatically; a streaming prompt run
   captured TTFT and snapped decode/prompt speeds to the server `timings`, then

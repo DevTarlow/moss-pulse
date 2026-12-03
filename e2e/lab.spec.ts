@@ -179,6 +179,23 @@ test("handles an offline llama-server and recovers", async ({ page }) => {
   await expect(page.getByText("moss-demo-7b", { exact: true }).first()).toBeVisible();
 });
 
+test("reconnects the telemetry stream after a dropped connection", async ({ page }) => {
+  let blocked = true;
+  await page.route("**/api/telemetry", (route) =>
+    blocked ? route.abort("connectionrefused") : route.continue(),
+  );
+
+  await page.goto("/");
+  await expect(page.getByText("telemetry stream offline", { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  blocked = false;
+  await expect(page.getByText("NVIDIA GeForce RTX 4090 (simulated)")).toBeVisible({
+    timeout: 10_000,
+  });
+});
+
 test("supports keyboard tab navigation and mobile viewport without overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");

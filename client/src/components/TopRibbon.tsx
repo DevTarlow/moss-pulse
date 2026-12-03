@@ -31,7 +31,7 @@ function ConnectionPill({
 
   return (
     <span
-      className={`inline-flex h-8 items-center gap-2 rounded-[7px] border px-2.5 font-mono text-[10px] uppercase tracking-[0.12em] ${config.className}`}
+      className={`inline-flex min-h-8 items-center gap-2 rounded-[7px] border px-2.5 font-sans text-[0.8125rem] font-medium ${config.className}`}
       aria-live="polite"
     >
       <StatusDot tone={config.dot} pulse={config.pulse} />
@@ -65,20 +65,17 @@ export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh
   };
 
   return (
-    <header className="flex items-center justify-between gap-5 border-b border-line px-5 py-3 sm:px-6">
+    <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 border-b border-line px-5 py-3 sm:px-6">
       <div className="flex min-w-0 items-center gap-3">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-moss">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-moss">
           <SprigMark className="h-[21px] w-[21px]" />
         </span>
-        <div className="min-w-0">
-          <h1 className="truncate font-display text-[26px] leading-none tracking-[-0.015em] text-ink">Moss Pulse</h1>
-          <p className="eyebrow mt-1.5 truncate text-[9px]">Local inference telemetry · lab bench</p>
-        </div>
+        <h1 className="truncate font-display text-[1.625rem] leading-none tracking-[-0.02em] text-ink">Moss Pulse</h1>
       </div>
 
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="hidden items-center gap-2 md:flex">
-          <label htmlFor={urlInputId} className="eyebrow whitespace-nowrap text-[9px]">
+      <div className="flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-end">
+        <div className="flex min-w-0 flex-1 items-center gap-2 md:flex-none">
+          <label htmlFor={urlInputId} className="eyebrow whitespace-nowrap">
             llama-server<span className="visually-hidden"> URL</span>
           </label>
           <input
@@ -101,14 +98,16 @@ export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh
                 event.currentTarget.blur();
               }
             }}
-            className="min-h-8 w-[220px] rounded-[7px] border border-border-control bg-surface px-2.5 font-mono text-[11px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-moss"
+            className="min-h-8 w-full min-w-0 flex-1 rounded-[7px] border border-border-control bg-surface px-2.5 font-mono text-[0.8125rem] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-moss md:w-[230px] md:flex-none"
             placeholder="http://127.0.0.1:8080"
           />
         </div>
-        <ConnectionPill status={modelProps?.status ?? "unknown"} checking={checking || saving} />
-        <IconButton label="Re-check llama-server" onClick={onRefresh} disabled={checking}>
-          <RefreshIcon className={checking ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
-        </IconButton>
+        <div className="flex shrink-0 items-center gap-2">
+          <ConnectionPill status={modelProps?.status ?? "unknown"} checking={checking || saving} />
+          <IconButton label="Re-check llama-server" onClick={onRefresh} disabled={checking} className="min-h-8 min-w-8">
+            <RefreshIcon className={checking ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
+          </IconButton>
+        </div>
       </div>
     </header>
   );
@@ -126,24 +125,27 @@ function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
       </div>
       {model ? (
         <>
-          <div className="truncate font-mono text-[13px] text-ink" title={model.path ?? model.name}>
+          <div className="truncate font-mono text-[0.875rem] font-medium text-ink" title={model.path ?? model.name}>
             {model.name}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="chip" title="Quantization detected from the model filename">
-              {model.quant ?? "quant ?"}
-            </span>
-            <span className="chip">{model.nCtx ? `ctx ${model.nCtx.toLocaleString("en-US")}` : "ctx ?"}</span>
-            <span className="chip">
-              {model.chatTemplate.present ? model.chatTemplate.family ?? "template" : "no template"}
-            </span>
-            {model.chatTemplate.supportsTools ? <span className="chip border-moss/30 text-moss">tools</span> : null}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[0.8125rem] text-ink-muted">
+            <span title="Quantization detected from the model filename">{model.quant ?? "quant ?"}</span>
+            <span aria-hidden="true" className="text-line-strong">·</span>
+            <span>{model.nCtx ? `ctx ${model.nCtx.toLocaleString("en-US")}` : "ctx ?"}</span>
+            <span aria-hidden="true" className="text-line-strong">·</span>
+            <span>{model.chatTemplate.present ? model.chatTemplate.family ?? "template" : "no template"}</span>
+            {model.chatTemplate.supportsTools ? (
+              <>
+                <span aria-hidden="true" className="text-line-strong">·</span>
+                <span className="font-medium text-moss">tools</span>
+              </>
+            ) : null}
           </div>
         </>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
           <StatusDot tone={modelProps?.status === "offline" ? "ember" : "line"} pulse={!modelProps} />
-          <span className="truncate text-[12px] text-ink-muted">
+          <span className="truncate text-[0.8125rem] text-ink-muted">
             {modelProps
               ? modelProps.status === "offline"
                 ? "No model reported by llama-server"
@@ -153,7 +155,7 @@ function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
         </div>
       )}
       {modelProps?.error ? (
-        <span className="truncate font-mono text-[9.5px] text-ink-faint" title={modelProps.error}>
+        <span className="truncate font-mono text-[0.8125rem] text-ink-faint" title={modelProps.error}>
           {modelProps.error}
         </span>
       ) : null}
@@ -175,7 +177,7 @@ function GpuZone({ frame, status }: { frame: TelemetryFrame | null; status: Tele
           <h2 className="eyebrow">GPU</h2>
           {frame?.simulated ? <span className="chip border-ember/30 text-ember">demo</span> : null}
         </div>
-        <span className="truncate font-mono text-[9.5px] text-ink-faint" title={gpu?.name ?? ""}>
+        <span className="truncate font-mono text-[0.8125rem] text-ink-faint" title={gpu?.name ?? ""}>
           {status === "dropped"
             ? "telemetry stream offline"
             : !gpu
@@ -190,9 +192,9 @@ function GpuZone({ frame, status }: { frame: TelemetryFrame | null; status: Tele
         <div className="flex min-h-[46px] items-center gap-2.5">
           <StatusDot tone="ember" />
           <div className="min-w-0">
-            <div className="truncate text-[12px] text-ink-muted">GPU telemetry unavailable · CPU-only mode</div>
+            <div className="truncate text-[0.8125rem] text-ink-muted">GPU telemetry unavailable · CPU-only mode</div>
             {gpu?.reason ? (
-              <div className="truncate font-mono text-[9.5px] text-ink-faint" title={gpu.reason}>
+              <div className="truncate font-mono text-[0.8125rem] text-ink-faint" title={gpu.reason}>
                 {gpu.reason}
               </div>
             ) : null}
@@ -240,7 +242,7 @@ function SystemZone({ frame }: { frame: TelemetryFrame | null }) {
     <div className="flex min-w-0 flex-col justify-center gap-2 px-5 py-3.5 sm:px-6">
       <div className="flex items-center justify-between gap-3">
         <h2 className="eyebrow">System</h2>
-        <span className="font-mono text-[9.5px] text-ink-faint">
+        <span className="font-mono text-[0.8125rem] text-ink-faint">
           {system ? `${system.cpuCount} threads` : "waiting"}
         </span>
       </div>
@@ -261,7 +263,7 @@ function SystemZone({ frame }: { frame: TelemetryFrame | null }) {
       ) : (
         <div className="flex min-h-[46px] items-center gap-2">
           <StatusDot tone="line" pulse />
-          <span className="text-[12px] text-ink-muted">Sampling /proc…</span>
+          <span className="text-[0.8125rem] text-ink-muted">Sampling /proc…</span>
         </div>
       )}
     </div>

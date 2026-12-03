@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 
 const VIEW_WIDTH = 1000;
 const VIEW_HEIGHT = 200;
@@ -31,6 +31,16 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
   const baselineRef = useRef(baseline);
   const runningRef = useRef(running);
   const lastSampleAtRef = useRef(0);
+  const summaryId = useId();
+
+  const summaryText = useMemo(() => {
+    if (samples.length === 0) return "No decode throughput samples captured yet.";
+    const latest = samples[samples.length - 1] ?? 0;
+    const peak = Math.max(...samples);
+    const baselineLatest = baseline.length > 0 ? baseline[baseline.length - 1] ?? null : null;
+    const basePart = baselineLatest !== null ? ` Pinned baseline ends at ${baselineLatest.toFixed(1)} tokens per second.` : "";
+    return `${samples.length} samples recorded; latest ${latest.toFixed(1)} tokens per second, peak ${peak.toFixed(1)} tokens per second.${basePart}`;
+  }, [samples, baseline]);
 
   samplesRef.current = samples;
   baselineRef.current = baseline;
@@ -124,6 +134,7 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
         className="h-full w-full"
         role="img"
         aria-label="Live decode tokens per second over time"
+        aria-describedby={summaryId}
       >
         <defs>
           <linearGradient id="pulse-gradient" x1="0" y1="0" x2="0" y2="1">
@@ -172,6 +183,9 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
           className={running ? "animate-pulse-soft" : undefined}
         />
       </svg>
+      <p id={summaryId} className="visually-hidden">
+        {summaryText}
+      </p>
     </div>
   );
 }

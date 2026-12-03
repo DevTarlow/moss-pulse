@@ -91,3 +91,12 @@ export function ArrowDownIcon({ className = "h-3 w-3" }: IconProps) {
     </svg>
   );
 }
+
+export function CloseIcon({ className = "h-3.5 w-3.5" }: IconProps) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m4 4 8 8" />
+      <path d="m12 4-8 8" />
+    </svg>
+  );
+}

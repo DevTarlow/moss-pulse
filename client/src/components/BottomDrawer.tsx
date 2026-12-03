@@ -62,13 +62,13 @@ function LogsTab({
       <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-1.5">
         <div className="flex items-center gap-2">
           <StatusDot tone={tone} pulse={status === "connecting"} />
-          <span className="font-mono text-[9.5px] uppercase tracking-[0.1em] text-ink-muted">
+          <span className="font-mono text-[0.8125rem] text-ink-muted">
             {STATUS_LABEL[status] ?? status}
           </span>
           {simulated ? <span className="chip border-ember/30 text-ember">demo</span> : null}
         </div>
         {logs.status?.message ? (
-          <span className="max-w-[420px] truncate font-mono text-[9px] text-ink-faint" title={logs.status.message}>
+          <span className="max-w-[420px] truncate font-mono text-[0.8125rem] text-ink-faint" title={logs.status.message}>
             {logs.status.message}
           </span>
         ) : null}
@@ -81,7 +81,7 @@ function LogsTab({
             id={kindId}
             value={kind}
             onChange={(event) => setKind(event.target.value as LogSource["kind"])}
-            className="min-h-7 rounded-[5px] border border-border-control bg-surface px-1.5 font-mono text-[10px] text-ink outline-none focus:border-moss"
+            className="min-h-7 rounded-[5px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
           >
             <option value="journal">journal</option>
             <option value="file">file</option>
@@ -96,7 +96,7 @@ function LogsTab({
                 value={unit}
                 onChange={(event) => setUnit(event.target.value)}
                 spellCheck={false}
-                className="min-h-7 w-[150px] rounded-[5px] border border-border-control bg-surface px-2 font-mono text-[10px] text-ink outline-none focus:border-moss"
+                className="min-h-7 w-[150px] rounded-[5px] border border-border-control bg-surface px-2 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                 placeholder="llama-server"
               />
             </>
@@ -110,7 +110,7 @@ function LogsTab({
                 value={filePath}
                 onChange={(event) => setFilePath(event.target.value)}
                 spellCheck={false}
-                className="min-h-7 w-[230px] rounded-[5px] border border-border-control bg-surface px-2 font-mono text-[10px] text-ink outline-none focus:border-moss"
+                className="min-h-7 w-[230px] rounded-[5px] border border-border-control bg-surface px-2 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                 placeholder="/var/log/llama-server.log"
               />
             </>
@@ -144,10 +144,10 @@ function LogsTab({
           const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
           if (!atBottom) setFollow(false);
         }}
-        className="min-h-0 flex-1 overflow-auto bg-surface-2 px-4 py-2 font-mono text-[10.5px] leading-[1.75] text-ink-muted"
+        className="min-h-0 flex-1 overflow-auto bg-surface-2 px-4 py-2 font-mono text-[0.8125rem] leading-[1.7] text-ink-muted"
       >
         {logs.lines.length === 0 ? (
-          <div className="flex h-full items-center justify-center font-mono text-[10px] uppercase tracking-[0.12em] text-ink-faint">
+          <div className="flex h-full items-center justify-center font-mono text-[0.8125rem] text-ink-faint">
             {status === "streaming" ? "Waiting for llama-server output…" : "No log lines yet — check the source above."}
           </div>
         ) : (
@@ -161,6 +161,14 @@ function LogsTab({
     </div>
   );
 }
+
+const SORT_LABELS: Record<RunHistorySort, string> = {
+  created_at: "time",
+  decode_tps: "TG tok/s",
+  prompt_tps: "PP tok/s",
+  ttft_ms: "TTFT",
+  peak_vram_mb: "VRAM",
+};
 
 function SortHeader({
   label,
@@ -187,16 +195,16 @@ function SortHeader({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`inline-flex min-h-6 items-center gap-1 px-1 py-1 font-mono text-[9px] uppercase tracking-[0.1em] transition-colors hover:text-ink ${
+        className={`inline-flex min-h-7 items-center gap-1 px-1 py-1 font-sans text-[0.8125rem] font-medium transition-colors hover:text-ink ${
           active ? "text-ink" : "text-ink-faint"
         }`}
       >
         {label}
         {active ? (
           direction === "desc" ? (
-            <ArrowDownIcon className="h-2.5 w-2.5" />
+            <ArrowDownIcon className="h-3 w-3" />
           ) : (
-            <ArrowUpIcon className="h-2.5 w-2.5" />
+            <ArrowUpIcon className="h-3 w-3" />
           )
         ) : null}
       </button>
@@ -213,12 +221,27 @@ function HistoryTab({
   onPin: (runId: string) => void;
   onUnpin: () => void;
 }) {
+  const didMountSortRef = useRef(false);
+  const [sortStatus, setSortStatus] = useState("");
+
+  useEffect(() => {
+    if (!didMountSortRef.current) {
+      didMountSortRef.current = true;
+      return;
+    }
+    const dirLabel = history.direction === "desc" ? "descending" : "ascending";
+    setSortStatus(`Sorted by ${SORT_LABELS[history.sort]}, ${dirLabel}, ${history.runs.length} runs.`);
+  }, [history.sort, history.direction, history.runs.length]);
+
   return (
     <div className="flex h-full flex-col">
+      <p role="status" className="visually-hidden">
+        {sortStatus}
+      </p>
       <div className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-1.5">
         <div className="flex items-center gap-2">
           <h2 className="eyebrow">Lab notebook</h2>
-          <span className="font-mono text-[9px] text-ink-faint">
+          <span className="font-mono text-[0.8125rem] tabular-nums text-ink-faint">
             {history.runs.length} {history.runs.length === 1 ? "run" : "runs"}
           </span>
           {history.baselineRun ? (
@@ -234,7 +257,7 @@ function HistoryTab({
             </Button>
           ) : null}
           <IconButton label="Refresh run history" onClick={() => void history.refresh()} disabled={history.loading}>
-            <RefreshIcon className={`h-3 w-3 ${history.loading ? "animate-spin" : ""}`} />
+            <RefreshIcon className={`h-3.5 w-3.5 ${history.loading ? "animate-spin" : ""}`} />
           </IconButton>
         </div>
       </div>
@@ -245,8 +268,8 @@ function HistoryTab({
           <thead className="sticky top-0 z-10 bg-surface">
             <tr className="border-b border-line [&>th]:py-1.5">
               <SortHeader label="When" sortKey="created_at" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} />
-              <th scope="col" className="px-2 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">Model</th>
-              <th scope="col" className="px-2 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">Run</th>
+              <th scope="col" className="px-2 font-sans text-[0.8125rem] font-medium text-ink-faint">Model</th>
+              <th scope="col" className="px-2 font-sans text-[0.8125rem] font-medium text-ink-faint">Run</th>
               <SortHeader label="TG tok/s" sortKey="decode_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="PP tok/s" sortKey="prompt_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="TTFT s" sortKey="ttft_ms" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
@@ -259,7 +282,7 @@ function HistoryTab({
           <tbody>
             {history.runs.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-[12px] text-ink-muted">
+                <td colSpan={8} className="px-4 py-8 text-center text-[0.875rem] text-ink-muted">
                   {history.error ? `Could not load history: ${history.error}` : "No runs yet. Run the bench to start the lab notebook."}
                 </td>
               </tr>
@@ -273,15 +296,15 @@ function HistoryTab({
                       pinned ? "bg-moss-soft/50 shadow-[inset_2px_0_0_var(--color-moss)]" : ""
                     }`}
                   >
-                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[10px] text-ink-muted">
+                    <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[0.8125rem] text-ink-muted">
                       {formatDateTime(run.createdAt)}
                     </td>
-                    <td className="max-w-[160px] truncate px-2 py-1.5 font-mono text-[10px] text-ink" title={run.modelName ?? ""}>
+                    <td className="max-w-[160px] truncate px-2 py-1.5 font-mono text-[0.8125rem] text-ink" title={run.modelName ?? ""}>
                       {run.modelName ?? "—"}
                     </td>
                     <td className="max-w-[240px] px-2 py-1.5">
                       <div
-                        className="truncate font-mono text-[10px] text-ink"
+                        className="truncate font-mono text-[0.8125rem] text-ink"
                         title={run.suiteName === "single" ? run.promptLabel : `${run.suiteName} · ${run.promptLabel}`}
                       >
                         {run.suiteName === "single" ? (
@@ -293,16 +316,16 @@ function HistoryTab({
                         )}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-ink">
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink">
                       {formatTps(run.decodeTps)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-ink-muted">
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {formatTps(run.promptTps)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-ink-muted">
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {formatTtft(run.ttftMs)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums text-ink-muted">
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {run.peakVramMb === null ? "—" : run.peakVramMb.toLocaleString("en-US")}
                     </td>
                     <td className="px-1 py-1.5 text-right">
@@ -311,7 +334,7 @@ function HistoryTab({
                         onClick={() => (pinned ? onUnpin() : onPin(run.id))}
                         className={`min-h-7 min-w-7 ${pinned ? "text-moss" : ""}`}
                       >
-                        <PinIcon className={`h-3 w-3 ${pinned ? "fill-moss/20" : ""}`} />
+                        <PinIcon className={`h-3.5 w-3.5 ${pinned ? "fill-moss/20" : ""}`} />
                       </IconButton>
                     </td>
                   </tr>
@@ -354,63 +377,101 @@ export function BottomDrawer({
   onUnpin,
   simulated = false,
 }: BottomDrawerProps) {
+  const baseTabId = useId();
+  const logsTabRef = useRef<HTMLButtonElement | null>(null);
+  const historyTabRef = useRef<HTMLButtonElement | null>(null);
   const logStatus = logs.status?.status;
   const logTone = logStatus === "streaming" ? "moss" : logStatus === "error" || logStatus === "unavailable" ? "ember" : "line";
 
+  const logsTabId = `${baseTabId}-logs`;
+  const historyTabId = `${baseTabId}-history`;
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, current: DrawerTab): void => {
+    let next: DrawerTab | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      next = current === "logs" ? "history" : "logs";
+    } else if (event.key === "Home") {
+      next = "logs";
+    } else if (event.key === "End") {
+      next = "history";
+    }
+    if (!next) return;
+    event.preventDefault();
+    onTabChange(next);
+    if (next === "logs") logsTabRef.current?.focus();
+    else historyTabRef.current?.focus();
+  };
+
   return (
-    <section className="shrink-0 border-t border-line bg-surface">
-      <div className="flex h-11 items-stretch justify-between px-3 sm:px-4">
-        <div className="flex items-stretch gap-1">
+    <section aria-label="Logs and run history" className="shrink-0 border-t border-line bg-surface">
+      <div className="flex min-h-11 items-stretch justify-between px-3 sm:px-4">
+        <div role="tablist" aria-label="Bench drawer" className="flex items-stretch gap-1">
           <button
+            ref={logsTabRef}
+            id={logsTabId}
             type="button"
+            role="tab"
+            aria-selected={open && tab === "logs"}
+            tabIndex={tab === "logs" ? 0 : -1}
             onClick={() => {
               onTabChange("logs");
               if (!open) onOpenChange(true);
             }}
-            className={`flex items-center gap-2 border-b-2 px-3 text-[11px] font-medium transition-colors ${
+            onKeyDown={(event) => handleTabKeyDown(event, "logs")}
+            className={`relative flex min-h-11 items-center gap-2 border-b-2 px-3 text-[0.8125rem] font-medium transition-colors ${
               tab === "logs" ? "border-moss text-ink" : "border-transparent text-ink-muted hover:text-ink"
             }`}
-            aria-selected={tab === "logs"}
           >
             Server logs
             <StatusDot tone={logTone} />
+            <span className="visually-hidden"> ({logStatus ?? "idle"})</span>
           </button>
           <button
+            ref={historyTabRef}
+            id={historyTabId}
             type="button"
+            role="tab"
+            aria-selected={open && tab === "history"}
+            tabIndex={tab === "history" ? 0 : -1}
             onClick={() => {
               onTabChange("history");
               if (!open) onOpenChange(true);
             }}
-            className={`flex items-center gap-2 border-b-2 px-3 text-[11px] font-medium transition-colors ${
+            onKeyDown={(event) => handleTabKeyDown(event, "history")}
+            className={`relative flex min-h-11 items-center gap-2 border-b-2 px-3 text-[0.8125rem] font-medium transition-colors ${
               tab === "history" ? "border-moss text-ink" : "border-transparent text-ink-muted hover:text-ink"
             }`}
-            aria-selected={tab === "history"}
           >
             Run history
-            <span className="font-mono text-[9px] text-ink-faint">{history.runs.length}</span>
+            <span className="font-mono text-[0.8125rem] tabular-nums text-ink-faint">{history.runs.length}</span>
           </button>
         </div>
 
         <div className="flex items-center gap-3">
           {history.baselineRun ? (
-            <span className="hidden items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.1em] text-moss sm:flex">
-              <PinIcon className="h-3 w-3" /> baseline pinned
+            <span className="hidden items-center gap-1.5 font-mono text-[0.8125rem] text-moss sm:flex">
+              <PinIcon className="h-3.5 w-3.5" /> baseline pinned
             </span>
           ) : null}
           <button
             type="button"
             onClick={() => onOpenChange(!open)}
             aria-expanded={open}
-            className="flex items-center gap-1.5 px-1 font-mono text-[9px] uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-ink"
+            className="flex min-h-8 items-center gap-1.5 px-2 font-mono text-[0.8125rem] text-ink-muted transition-colors hover:text-ink"
           >
             {open ? "Collapse" : "Expand"}
-            <ChevronIcon className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+            <ChevronIcon className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
           </button>
         </div>
       </div>
 
       {open ? (
-        <div className="h-[286px] animate-fade-rise border-t border-line">
+        <div
+          role="tabpanel"
+          aria-labelledby={tab === "logs" ? logsTabId : historyTabId}
+          tabIndex={0}
+          className="h-[min(45dvh,320px)] animate-fade-rise border-t border-line lg:h-[286px]"
+        >
           {tab === "logs" ? (
             <LogsTab
               logs={logs}

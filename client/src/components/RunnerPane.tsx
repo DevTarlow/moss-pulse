@@ -40,7 +40,7 @@ function ModeToggle({
           key={option.value}
           type="button"
           onClick={() => onChange(option.value)}
-          className={`h-7 rounded-[6px] px-3 text-[11px] font-medium transition-colors ${
+          className={`min-h-7 rounded-[6px] px-3 py-1 text-[0.8125rem] font-medium transition-colors ${
             mode === option.value ? "bg-moss text-[#fdfbf7]" : "text-ink-muted hover:text-ink"
           }`}
           aria-pressed={mode === option.value}
@@ -55,37 +55,36 @@ function ModeToggle({
 function SuiteStepRow({ step, index }: { step: SuiteStep; index: number }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="px-3.5 py-2">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="flex w-full items-center gap-2.5 text-left"
-        aria-expanded={open}
-      >
-        <span className="font-mono text-[9.5px] text-ink-faint">{String(index + 1).padStart(2, "0")}</span>
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{step.label}</span>
+    <details
+      className="suite-step px-3.5 py-2"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="flex min-h-7 cursor-pointer items-center gap-2.5 text-left">
+        <span className="font-mono text-[0.75rem] tabular-nums text-ink-faint">
+          {String(index + 1).padStart(2, "0")}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[0.875rem] text-ink">{step.label}</span>
         <KindChip kind={step.kind} />
         {step.temperature !== undefined ? (
-          <span className="font-mono text-[9px] text-ink-faint">t {step.temperature}</span>
+          <span className="font-mono text-[0.75rem] text-ink-faint">t {step.temperature}</span>
         ) : null}
         {step.maxTokens !== undefined ? (
-          <span className="font-mono text-[9px] text-ink-faint">max {step.maxTokens}</span>
+          <span className="font-mono text-[0.75rem] text-ink-faint">max {step.maxTokens}</span>
         ) : null}
-        <ChevronIcon
-          className={`h-3 w-3 shrink-0 text-ink-faint transition-transform ${open ? "rotate-180" : ""}`}
-        />
-      </button>
+        <ChevronIcon className="suite-step-chevron h-3.5 w-3.5 shrink-0 text-ink-faint transition-transform" />
+      </summary>
       {open ? (
         <pre
           tabIndex={0}
           role="region"
           aria-label={`Prompt for ${step.label}`}
-          className="mt-2 max-h-[150px] overflow-y-auto whitespace-pre-wrap rounded-[6px] border border-line-soft bg-surface-2 px-2.5 py-2 font-mono text-[10.5px] leading-[1.6] text-ink-muted"
+          className="mt-2 max-h-[150px] overflow-y-auto whitespace-pre-wrap rounded-[6px] border border-line-soft bg-surface-2 px-2.5 py-2 font-mono text-[0.8125rem] leading-[1.6] text-ink-muted"
         >
           <code>{step.prompt}</code>
         </pre>
       ) : null}
-    </div>
+    </details>
   );
 }
 
@@ -200,7 +199,7 @@ export function RunnerPane({
       <div className="flex flex-col gap-3 px-5 pt-4 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ModeToggle mode={mode} onChange={setMode} />
-          <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-ink-faint">
+          <span className="font-mono text-[0.8125rem] text-ink-faint">
             {mode === "suite" ? `${activeSuite?.steps.length ?? 0} step sweep` : "single inference"}
           </span>
         </div>
@@ -216,11 +215,11 @@ export function RunnerPane({
                   type="button"
                   onClick={() => setShowSystem((value) => !value)}
                   aria-expanded={showSystem}
-                  className="inline-flex min-h-6 items-center font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint transition-colors hover:text-ink"
+                  className="inline-flex min-h-7 items-center font-mono text-[0.8125rem] text-ink-faint transition-colors hover:text-ink"
                 >
                   system {showSystem ? "−" : "+"}
                 </button>
-                <span className="font-mono text-[9px] text-ink-faint">
+                <span className="font-mono text-[0.8125rem] tabular-nums text-ink-faint">
                   {prompt.length.toLocaleString("en-US")} chars
                 </span>
               </div>
@@ -237,7 +236,7 @@ export function RunnerPane({
                   placeholder="Optional system prompt"
                   spellCheck={false}
                   rows={2}
-                  className="block w-full resize-none border-b border-line-soft bg-surface-2/60 px-3.5 py-2 font-mono text-[11px] leading-5 text-ink outline-none placeholder:text-ink-faint"
+                  className="block w-full resize-none border-b border-line-soft bg-surface-2/60 px-3.5 py-2 font-mono text-[0.8125rem] leading-5 text-ink outline-none placeholder:text-ink-faint"
                 />
               </>
             ) : null}
@@ -248,12 +247,12 @@ export function RunnerPane({
               placeholder="Ask the local model something precise…"
               spellCheck={false}
               rows={5}
-              className="block max-h-[180px] min-h-[104px] w-full resize-none bg-transparent px-3.5 py-3 font-mono text-[12.5px] leading-6 text-ink outline-none placeholder:text-ink-faint"
+              className="block max-h-[180px] min-h-[104px] w-full resize-none bg-transparent px-3.5 py-3 font-mono text-[0.875rem] leading-6 text-ink outline-none placeholder:text-ink-faint"
             />
             <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-1.5">
-                  <label htmlFor={tempId} className="eyebrow text-[9px]">
+                  <label htmlFor={tempId} className="eyebrow">
                     Temp
                   </label>
                   <input
@@ -264,11 +263,11 @@ export function RunnerPane({
                     step={0.1}
                     value={temperatureDraft}
                     onChange={(event) => setTemperatureDraft(event.target.value)}
-                    className="min-h-7 w-14 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-moss"
+                    className="min-h-7 w-16 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                   />
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <label htmlFor={maxTokensId} className="eyebrow text-[9px]">
+                  <label htmlFor={maxTokensId} className="eyebrow">
                     Max tokens
                   </label>
                   <input
@@ -279,11 +278,11 @@ export function RunnerPane({
                     step={64}
                     value={maxTokensDraft}
                     onChange={(event) => setMaxTokensDraft(event.target.value)}
-                    className="min-h-7 w-18 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-moss"
+                    className="min-h-7 w-20 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                   />
                 </div>
               </div>
-              <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">⌘↵ run</span>
+              <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
             </div>
           </div>
         ) : (
@@ -291,7 +290,7 @@ export function RunnerPane({
             <div className="flex items-center justify-between gap-3 border-b border-line-soft px-3.5 py-2">
               <div className="min-w-0">
                 <h2 className="eyebrow">Lab suite</h2>
-                <div className="mt-0.5 truncate font-mono text-[12px] text-ink">
+                <div className="mt-0.5 truncate font-mono text-[0.875rem] font-medium text-ink">
                   {activeSuite ? activeSuite.name : "No suite found"}
                 </div>
               </div>
@@ -305,7 +304,7 @@ export function RunnerPane({
                       id={suiteSelectId}
                       value={suiteId}
                       onChange={(event) => setSuiteId(event.target.value)}
-                      className="min-h-7 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10px] text-ink outline-none focus:border-moss"
+                      className="min-h-7 rounded-[4px] border border-border-control bg-surface px-2 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                     >
                       {suites.map((suite) => (
                         <option key={suite.id} value={suite.id}>
@@ -315,7 +314,7 @@ export function RunnerPane({
                     </select>
                   </>
                 ) : null}
-                <span className="chip">{activeSuite?.steps.length ?? 0} steps</span>
+                <span className="font-mono text-[0.8125rem] text-ink-muted">{activeSuite?.steps.length ?? 0} steps</span>
               </div>
             </div>
             {activeSuite ? (
@@ -325,18 +324,18 @@ export function RunnerPane({
                 ))}
               </div>
             ) : (
-              <div className="px-3.5 py-4 text-[12px] leading-5 text-ink-muted">
-                No lab suites loaded. Add a JSON file with 3–5 steps to <code className="font-mono text-[11px]">suites/</code>.
+              <div className="px-3.5 py-4 text-[0.875rem] leading-5 text-ink-muted">
+                No lab suites loaded. Add a JSON file with 3–5 steps to <code className="font-mono text-[0.8125rem]">suites/</code>.
               </div>
             )}
             {activeSuite?.description ? (
               <div className="border-t border-line-soft px-3.5 py-1.5">
-                <span className="font-mono text-[9.5px] leading-4 text-ink-faint">{activeSuite.description}</span>
+                <span className="text-[0.8125rem] leading-5 text-ink-muted">{activeSuite.description}</span>
               </div>
             ) : null}
             <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
               <div className="flex items-center gap-1.5">
-                <label htmlFor={suiteMaxTokensId} className="eyebrow text-[9px]">
+                <label htmlFor={suiteMaxTokensId} className="eyebrow">
                   <span aria-hidden="true">Max tokens</span>
                   <span className="visually-hidden">Suite max tokens override</span>
                 </label>
@@ -349,10 +348,10 @@ export function RunnerPane({
                   placeholder="suite"
                   value={suiteMaxTokensDraft}
                   onChange={(event) => setSuiteMaxTokensDraft(event.target.value)}
-                  className="min-h-7 w-18 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
+                  className="min-h-7 w-20 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
                 />
               </div>
-              <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">⌘↵ run</span>
+              <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
             </div>
           </div>
         )}
@@ -378,7 +377,7 @@ export function RunnerPane({
             <DownloadIcon />
             {exporting ? "Exporting…" : "Export lab card"}
           </Button>
-          <span className="ml-auto hidden font-mono text-[9px] uppercase tracking-[0.12em] text-ink-faint sm:inline">
+          <span className="ml-auto hidden font-mono text-[0.8125rem] text-ink-faint sm:inline" aria-live="polite">
             {statusText}
           </span>
         </div>

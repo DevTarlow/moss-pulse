@@ -135,7 +135,7 @@ test("exports a markdown table and a high-DPI PNG lab card", async ({ page }) =>
 
 test("pins a baseline, overlays the ghost pulse, and sorts history", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /Run history/ }).click();
+  await page.getByRole("tab", { name: /Run history/ }).click();
   await expect(page.locator("table tbody tr").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Pin run as baseline" }).first().click();
@@ -158,7 +158,7 @@ test("pins a baseline, overlays the ghost pulse, and sorts history", async ({ pa
 
 test("tails server logs from the drawer", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /Server logs/ }).click();
+  await page.getByRole("tab", { name: /Server logs/ }).click();
   await expect(page.getByText("streaming", { exact: true }).first()).toBeVisible();
   await expect(
     page.getByText(/llama_perf_slot_context_print|srv  update_slots|slot process_token/).first(),

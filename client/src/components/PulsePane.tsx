@@ -36,12 +36,12 @@ function Readout({
 }) {
   return (
     <div className="min-w-0 bg-surface px-3.5 py-3">
-      <div className="eyebrow text-[9px]">{label}</div>
+      <div className="eyebrow">{label}</div>
       <div className="mt-1 flex items-baseline gap-1.5">
-        <span className="truncate font-mono text-[18px] leading-none tabular-nums text-ink">{value}</span>
-        {unit ? <span className="font-mono text-[10px] text-ink-muted">{unit}</span> : null}
+        <span className="truncate font-mono text-[1.125rem] leading-none tabular-nums text-ink">{value}</span>
+        {unit ? <span className="font-mono text-[0.8125rem] text-ink-muted">{unit}</span> : null}
       </div>
-      {detail ? <div className="mt-1.5 truncate font-mono text-[9.5px] text-ink-faint">{detail}</div> : null}
+      {detail ? <div className="mt-1.5 truncate font-mono text-[0.8125rem] text-ink-faint">{detail}</div> : null}
     </div>
   );
 }
@@ -76,7 +76,7 @@ export function PulsePane({
           <StatusDot tone={running ? "moss" : "line"} pulse={running} />
           <h2 className="eyebrow">Live throughput</h2>
         </div>
-        <span className="truncate font-mono text-[9px] uppercase tracking-[0.12em] text-ink-faint">
+        <span className="truncate font-mono text-[0.8125rem] text-ink-faint">
           {stepLabel ?? "no run yet"}
         </span>
       </div>
@@ -84,10 +84,10 @@ export function PulsePane({
       <div className="shrink-0">
         <div className="eyebrow">Decode · tg</div>
         <div className="mt-1.5 flex items-baseline gap-2">
-          <span className="font-mono text-[46px] leading-none tracking-[-0.03em] tabular-nums text-ink">
+          <span className="font-mono text-[clamp(2.25rem,3vw,2.875rem)] leading-none tracking-[-0.03em] tabular-nums text-ink">
             {formatTps(metrics?.decodeTps)}
           </span>
-          <span className="font-mono text-[12px] text-ink-muted">tok/s</span>
+          <span className="font-mono text-[0.875rem] text-ink-muted">tok/s</span>
         </div>
       </div>
 
@@ -108,7 +108,7 @@ export function PulsePane({
       <div className="card flex max-h-[280px] min-h-[190px] flex-1 flex-col px-4 pb-3 pt-3.5">
         <div className="flex shrink-0 items-center justify-between gap-2">
           <h3 className="eyebrow">Pulse</h3>
-          <div className="flex items-center gap-3 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">
+          <div className="flex items-center gap-3 font-mono text-[0.8125rem] text-ink-faint">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-[2px] w-4 rounded-full bg-moss" /> live
             </span>
@@ -126,13 +126,13 @@ export function PulsePane({
           />
           {samples.length < 2 && !running ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="font-mono text-[9px] uppercase tracking-[0.12em] text-ink-faint">
+              <span className="font-mono text-[0.8125rem] text-ink-faint">
                 {samples.length === 1 ? "short run · single sample" : "no pulse samples yet"}
               </span>
             </div>
           ) : null}
         </div>
-        <div className="mt-1 flex shrink-0 items-center justify-between font-mono text-[9px] text-ink-faint">
+        <div className="mt-1 flex shrink-0 items-center justify-between font-mono text-[0.8125rem] text-ink-faint">
           <span>0 s</span>
           <span>{sampleWindow ? `${sampleWindow} sample window` : "awaiting tokens"}</span>
           <span>auto scale</span>
@@ -141,8 +141,8 @@ export function PulsePane({
 
       <div className="card shrink-0 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="eyebrow text-[9px]">Peak envelope</h2>
-          <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">
+          <h2 className="eyebrow">Peak envelope</h2>
+          <span className="font-mono text-[0.8125rem] text-ink-faint">
             {peaks ? "run maxima" : "no samples"}
           </span>
         </div>
@@ -154,13 +154,13 @@ export function PulsePane({
               { label: "Temp", value: peaks?.tempC !== null && peaks?.tempC !== undefined ? `${formatNumber(peaks.tempC)} °C` : "—" },
             ].map((item) => (
               <div key={item.label} className="min-w-0">
-                <div className="eyebrow text-[9px] text-ink-faint">{item.label}</div>
-                <div className="mt-0.5 truncate font-mono text-[13px] tabular-nums text-ink">{item.value}</div>
+                <div className="eyebrow">{item.label}</div>
+                <div className="mt-0.5 truncate font-mono text-[0.875rem] tabular-nums text-ink">{item.value}</div>
               </div>
             ))}
           </div>
         ) : (
-          <p className="mt-2 font-mono text-[9.5px] leading-4 text-ink-faint">
+          <p className="mt-2 font-mono text-[0.8125rem] leading-5 text-ink-faint">
             No GPU peak data captured — CPU-only or telemetry unavailable.
           </p>
         )}
@@ -171,20 +171,20 @@ export function PulsePane({
           <div className="flex items-center gap-2 rounded-[8px] border border-line bg-surface px-3 py-2.5">
             <PinIcon className="h-3.5 w-3.5 shrink-0 text-moss" />
             <div className="min-w-0 flex-1">
-              <div className="truncate font-mono text-[10px] text-ink">
+              <div className="truncate font-mono text-[0.8125rem] text-ink">
                 Baseline · {baselineRun.promptLabel} · {formatTps(baselineRun.decodeTps)} tok/s
               </div>
-              <div className="truncate font-mono text-[9px] text-ink-faint">
+              <div className="truncate font-mono text-[0.8125rem] text-ink-faint">
                 {baselineRun.suiteName} · {formatDateTime(baselineRun.createdAt)} ·{" "}
                 {ghostVisible ? "overlay on" : "overlay hidden"}
               </div>
             </div>
-            <IconButton label="Unpin baseline" onClick={onUnpinBaseline}>
-              <span className="font-mono text-[9px] uppercase tracking-[0.08em]">clear</span>
+            <IconButton label="Unpin baseline" onClick={onUnpinBaseline} className="px-2">
+              <span className="font-mono text-[0.8125rem]">clear</span>
             </IconButton>
           </div>
         ) : (
-          <p className="rounded-[8px] border border-dashed border-line px-3 py-2.5 font-mono text-[9.5px] leading-4 text-ink-faint">
+          <p className="rounded-[8px] border border-dashed border-line px-3 py-2.5 font-mono text-[0.8125rem] leading-5 text-ink-faint">
             Pin a run in the history drawer to overlay a ghost baseline on the pulse.
           </p>
         )}

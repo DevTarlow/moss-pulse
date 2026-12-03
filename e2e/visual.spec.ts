@@ -18,13 +18,13 @@ test("captures the instrument screens", async ({ page }) => {
   await page.waitForTimeout(350);
   await page.screenshot({ path: "screenshots/pulse-suite-complete.png" });
 
-  await page.getByRole("button", { name: /Run history/ }).click();
+  await page.getByRole("tab", { name: /Run history/ }).click();
   await expect(page.locator("table tbody tr").first()).toBeVisible();
   await page.getByRole("button", { name: "Pin run as baseline" }).first().click();
   await page.waitForTimeout(350);
   await page.screenshot({ path: "screenshots/pulse-history.png" });
 
-  await page.getByRole("button", { name: /Server logs/ }).click();
+  await page.getByRole("tab", { name: /Server logs/ }).click();
   await expect(
     page.getByText(/llama_perf_slot_context_print|srv  update_slots|slot process_token/).first(),
   ).toBeVisible({ timeout: 10_000 });

@@ -12,8 +12,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  sm: "min-h-7 gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px]",
-  md: "min-h-9 gap-2 rounded-[7px] px-3.5 py-1.5 text-[12px]",
+  sm: "min-h-7 gap-1.5 rounded-[6px] px-2.5 py-1 text-[0.8125rem]",
+  md: "min-h-9 gap-2 rounded-[7px] px-3.5 py-1.5 text-[0.875rem]",
 };
 
 export function Button({
@@ -67,14 +67,20 @@ export function Meter({
   return (
     <div className={`min-w-0 ${className}`}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="eyebrow text-[9.5px]">{label}</span>
-        {detail ? <span className="truncate font-mono text-[9px] text-ink-faint">{detail}</span> : null}
+        <span className="eyebrow">{label}</span>
+        {detail ? <span className="truncate font-mono text-[0.75rem] text-ink-faint">{detail}</span> : null}
       </div>
       <div
-        className={`mt-1 truncate font-mono text-[12.5px] tabular-nums ${warning ? "text-ember" : "text-ink"}`}
+        className={`mt-1 flex items-center gap-1 truncate font-mono text-[0.8125rem] tabular-nums ${warning ? "font-medium text-ember" : "text-ink"}`}
         title={value}
       >
-        {value}
+        {warning ? (
+          <span aria-hidden="true" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border border-ember/50 text-[10px] leading-none">
+            !
+          </span>
+        ) : null}
+        <span className="truncate">{value}</span>
+        {warning ? <span className="visually-hidden"> (high)</span> : null}
       </div>
       <div className="mt-1.5 h-[3px] w-full overflow-hidden rounded-full bg-line-soft">
         <div
@@ -87,14 +93,14 @@ export function Meter({
 }
 
 const KIND_STYLES: Record<SuiteStepKind, string> = {
-  coding: "border-moss/30 text-moss",
-  reasoning: "border-line-strong text-ink-muted",
-  "tool-call": "border-ember/30 text-ember",
-  custom: "border-line text-ink-muted",
+  coding: "text-moss",
+  reasoning: "text-ink-muted",
+  "tool-call": "text-ember",
+  custom: "text-ink-muted",
 };
 
 export function KindChip({ kind, className = "" }: { kind: SuiteStepKind; className?: string }) {
-  return <span className={`chip ${KIND_STYLES[kind]} ${className}`}>{kind}</span>;
+  return <span className={`font-mono text-[0.75rem] font-medium whitespace-nowrap ${KIND_STYLES[kind]} ${className}`}>{kind}</span>;
 }
 
 export function StatusDot({

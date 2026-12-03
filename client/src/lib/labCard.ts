@@ -40,8 +40,28 @@ function emptyMetrics(): StepMetrics {
   };
 }
 
+function downsampleSamples(values: number[], max = 300): number[] {
+  if (values.length <= max) return values;
+  const bucketSize = values.length / max;
+  const result: number[] = [];
+  for (let index = 0; index < max; index += 1) {
+    const start = Math.floor(index * bucketSize);
+    const end = Math.max(start + 1, Math.floor((index + 1) * bucketSize));
+    let sum = 0;
+    let count = 0;
+    for (let cursor = start; cursor < end && cursor < values.length; cursor += 1) {
+      const value = values[cursor];
+      if (value === undefined) continue;
+      sum += value;
+      count += 1;
+    }
+    result.push(count > 0 ? Math.round((sum / count) * 100) / 100 : 0);
+  }
+  return result;
+}
+
 export function labCardFromSummary(summary: RunSummary): LabCardData {
-  const lastStep = summary.steps[summary.steps.length - 1];
+  const combinedSamples = summary.steps.flatMap((step) => step.sparkline);
   return {
     mode: summary.mode,
     suiteName: summary.suiteName,
@@ -52,7 +72,7 @@ export function labCardFromSummary(summary: RunSummary): LabCardData {
     gpuName: summary.peaks.gpuName,
     metrics: summary.metrics,
     steps: summary.steps.map((step) => ({ label: step.label, kind: step.kind, metrics: step.metrics })),
-    samples: lastStep?.sparkline ?? [],
+    samples: downsampleSamples(combinedSamples, 300),
     peaks: {
       vramMb: summary.peaks.vramMb,
       powerW: summary.peaks.powerW,

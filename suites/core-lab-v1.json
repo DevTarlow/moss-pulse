@@ -10,7 +10,7 @@
       "label": "Python CLI codegen",
       "kind": "coding",
       "temperature": 0.2,
-      "maxTokens": 900,
+      "maxTokens": 3072,
       "prompt": "Write a single-file Python 3 CLI named `linecount.py` that counts non-blank lines in every file under a directory, recursively.\n\nRequirements:\n- Use only the Python standard library.\n- Skip any directory named `.git` or `node_modules` at any depth.\n- Accept the root directory as an optional positional argument, defaulting to `.`.\n- Print one line per file as `<relative-path>: <count>`, sorted by path.\n- Print a final line with the total non-blank line count across all files.\n\nReturn the complete file inside one fenced code block and nothing else.",
       "expect": { "language": "python" }
     },
@@ -19,7 +19,7 @@
       "label": "Reasoning trap",
       "kind": "reasoning",
       "temperature": 0.6,
-      "maxTokens": 1400,
+      "maxTokens": 3072,
       "prompt": "Solve this logic grid.\n\nThree lab benches — A, B, C — are each run by one operator (June, Kavi, Mara) and each grows exactly one specimen (moss, fern, lichen).\n\nClues:\n1. Mara does not work at bench A.\n2. The fern is not at bench C.\n3. Kavi works at the bench that grows lichen.\n4. June does not grow moss and is not at bench B.\n5. Mara does not work at bench B.\n\nWork through the constraints step by step, then finish with exactly one line in the form `A=<operator>/<specimen>; B=<operator>/<specimen>; C=<operator>/<specimen>` and nothing after it.",
       "expect": { "uniqueSolution": true }
     },
@@ -28,7 +28,7 @@
       "label": "Strict JSON tool call",
       "kind": "tool-call",
       "temperature": 0.1,
-      "maxTokens": 500,
+      "maxTokens": 2048,
       "prompt": "Use the `create_ticket` tool to file a bug for this report:\n\n\"When the lab scanner uploads a batch of 40 slides, the pulse chart freezes after about 12 seconds and the run is lost. This blocks every afternoon session.\"\n\nChoose priority `high` because it blocks daily work, assign it to the `lab-ops` team, and add the tags `scanner` and `upload`.\n\nRespond with exactly one JSON object — no prose, no code fences — shaped like `{\"name\": \"create_ticket\", \"arguments\": {...}}`.",
       "tools": [
         {

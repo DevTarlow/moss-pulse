@@ -68,6 +68,9 @@ function SuiteStepRow({ step, index }: { step: SuiteStep; index: number }) {
         {step.temperature !== undefined ? (
           <span className="font-mono text-[9px] text-ink-faint">t {step.temperature}</span>
         ) : null}
+        {step.maxTokens !== undefined ? (
+          <span className="font-mono text-[9px] text-ink-faint">max {step.maxTokens}</span>
+        ) : null}
         <ChevronIcon
           className={`h-3 w-3 shrink-0 text-ink-faint transition-transform ${open ? "rotate-180" : ""}`}
         />
@@ -101,7 +104,8 @@ export function RunnerPane({
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystem, setShowSystem] = useState(false);
   const [temperatureDraft, setTemperatureDraft] = useState("0.7");
-  const [maxTokensDraft, setMaxTokensDraft] = useState("1024");
+  const [maxTokensDraft, setMaxTokensDraft] = useState("4096");
+  const [suiteMaxTokensDraft, setSuiteMaxTokensDraft] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const followRef = useRef(true);
   const lastRunIdRef = useRef<string | null>(null);
@@ -140,8 +144,17 @@ export function RunnerPane({
       onStart(request);
       return;
     }
-    if (activeSuite) onStart({ mode: "suite", suiteId: activeSuite.id });
-  }, [activeSuite, canRun, maxTokensDraft, mode, onStart, prompt, systemPrompt, temperatureDraft]);
+    if (activeSuite) {
+      const suiteMax = suiteMaxTokensDraft.trim() ? Number(suiteMaxTokensDraft) : Number.NaN;
+      onStart({
+        mode: "suite",
+        suiteId: activeSuite.id,
+        ...(Number.isFinite(suiteMax) && suiteMax > 0
+          ? { maxTokens: Math.round(clamp(suiteMax, 1, 32768)) }
+          : {}),
+      });
+    }
+  }, [activeSuite, canRun, maxTokensDraft, mode, onStart, prompt, suiteMaxTokensDraft, systemPrompt, temperatureDraft]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -286,6 +299,23 @@ export function RunnerPane({
                 <span className="font-mono text-[9.5px] leading-4 text-ink-faint">{activeSuite.description}</span>
               </div>
             ) : null}
+            <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
+              <label className="flex items-center gap-1.5">
+                <span className="eyebrow text-[9px]">Max tokens</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={32768}
+                  step={64}
+                  placeholder="suite"
+                  value={suiteMaxTokensDraft}
+                  onChange={(event) => setSuiteMaxTokensDraft(event.target.value)}
+                  aria-label="Suite max tokens override"
+                  className="h-6 w-16 rounded-[4px] border border-line bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none placeholder:text-ink-faint focus:border-moss/50"
+                />
+              </label>
+              <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">⌘↵ run</span>
+            </div>
           </div>
         )}
 

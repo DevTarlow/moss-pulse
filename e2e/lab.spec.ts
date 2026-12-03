@@ -56,14 +56,52 @@ test("runs the core lab suite across its three prompts", async ({ page }) => {
 
   await page.locator('button[title="Python CLI codegen"]').click();
   await expect(page.getByText(/def main/)).toBeVisible();
+  await expect(page.getByText("python block ok", { exact: true })).toBeVisible();
 
   await page.locator('button[title="Reasoning trap"]').click();
   await page.getByRole("button", { name: /Thinking/ }).click();
   await expect(page.getByText(/Clue 1 keeps Mara away/)).toBeVisible();
   await expect(page.getByText(/A=June\/fern; B=Kavi\/lichen; C=Mara\/moss/)).toBeVisible();
+  await expect(page.getByText("solution format ok", { exact: true })).toBeVisible();
 
   await page.locator('button[title="Strict JSON tool call"]').click();
   await expect(page.getByText(/"name": "create_ticket"/)).toBeVisible();
+  await expect(page.getByText("valid JSON", { exact: true })).toBeVisible();
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export lab card" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^moss-pulse-lab-core-lab-v1-\d{8}-\d{4}\.png$/);
+  const clipboard = await page.evaluate(async () => navigator.clipboard.readText());
+  expect(clipboard).toContain("core-lab-v1");
+  expect(clipboard).toContain("Python CLI codegen");
+  expect(clipboard).toContain("Reasoning trap");
+  expect(clipboard).toContain("Strict JSON tool call");
+});
+
+test("surfaces token-limit truncation cleanly without misattributing output tokens", async ({ page }) => {
+  await page.goto("/");
+  await page.getByPlaceholder(PROMPT_PLACEHOLDER).fill("Explain the lab scanner freeze.");
+  await page.getByLabel("Max tokens").fill("8");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+
+  await expect(page.getByText("complete", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByText("truncated", { exact: true })).toBeVisible();
+  await expect(page.getByText(/8-token limit was reached while the model was still reasoning/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Thinking/ })).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("8 think · 0 out", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("8 think · 0 out", { exact: true }).first()).toBeVisible();
+});
+
+test("overrides suite max tokens from the lab suite panel", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Lab suite", exact: true }).click();
+  await page.getByLabel("Suite max tokens override").fill("12");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+
+  await expect(page.getByText("complete", { exact: true })).toBeVisible({ timeout: 90_000 });
+  await page.locator('button[title="Python CLI codegen"]').click();
+  await expect(page.getByText(/12-token limit was reached while the model was still reasoning/)).toBeVisible();
 });
 
 test("stops a running suite cleanly", async ({ page }) => {

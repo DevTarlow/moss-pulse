@@ -73,13 +73,124 @@ export function normalizeTimings(raw: unknown): Timings | null {
   };
 }
 
+interface ToolCallAcc {
+  name: string;
+  argumentsText: string;
+  streamedHeader: boolean;
+  streamedArgsLen: number;
+  bufferedBeforeName: string;
+}
+
 interface StreamState {
   usage: Usage | null;
   timings: Timings | null;
   finishReason: string | null;
   warnings: string[];
   sawContent: boolean;
+  sawContentText: boolean;
   malformedChunks: number;
+  toolCalls: Map<number, ToolCallAcc>;
+  streamedToolIndex: number | null;
+  closedStreamedTool: boolean;
+}
+
+function parseJsonOrString(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return raw;
+  }
+}
+
+function formatToolCallsPayload(calls: Array<{ name: string; argumentsText: string }>): string {
+  const normalized = calls.map((call) => ({
+    name: call.name,
+    arguments: parseJsonOrString(call.argumentsText),
+  }));
+  return JSON.stringify(normalized.length === 1 ? normalized[0] : normalized);
+}
+
+function handleToolCallDeltas(
+  rawToolCalls: unknown[],
+  state: StreamState,
+  handlers: StreamHandlers,
+): void {
+  for (let i = 0; i < rawToolCalls.length; i += 1) {
+    const entry = rawToolCalls[i];
+    if (!isRecord(entry)) continue;
+    const index = typeof entry.index === "number" && Number.isInteger(entry.index) ? entry.index : i;
+    let acc = state.toolCalls.get(index);
+    if (!acc) {
+      acc = { name: "", argumentsText: "", streamedHeader: false, streamedArgsLen: 0, bufferedBeforeName: "" };
+      state.toolCalls.set(index, acc);
+    }
+
+    const fn = isRecord(entry.function) ? entry.function : null;
+    const nameDelta = typeof fn?.name === "string" ? fn.name : "";
+    const argsDelta = typeof fn?.arguments === "string" ? fn.arguments : "";
+    if (nameDelta) acc.name += nameDelta;
+    if (argsDelta) acc.argumentsText += argsDelta;
+
+    // Stream the primary tool call live as {"name": "...", "arguments": ...} when no prose content is present.
+    if (!state.sawContentText && state.streamedToolIndex === null && index === 0) {
+      state.streamedToolIndex = 0;
+    }
+    if (state.streamedToolIndex === index && !state.closedStreamedTool) {
+      if (!acc.streamedHeader) {
+        if (acc.name && (argsDelta || acc.argumentsText || nameDelta)) {
+          acc.streamedHeader = true;
+          const prefix = `{"name":${JSON.stringify(acc.name)},"arguments":`;
+          const pendingArgs = acc.bufferedBeforeName + argsDelta;
+          acc.bufferedBeforeName = "";
+          acc.streamedArgsLen = acc.argumentsText.length;
+          state.sawContent = true;
+          handlers.onDelta({ content: prefix + pendingArgs });
+        } else if (argsDelta) {
+          acc.bufferedBeforeName += argsDelta;
+        }
+      } else if (argsDelta) {
+        acc.streamedArgsLen = acc.argumentsText.length;
+        state.sawContent = true;
+        handlers.onDelta({ content: argsDelta });
+      }
+    }
+  }
+}
+
+function finalizeToolCalls(state: StreamState, handlers: StreamHandlers): void {
+  if (state.toolCalls.size === 0) return;
+  const ordered = [...state.toolCalls.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, value]) => value);
+
+  if (state.streamedToolIndex !== null && !state.closedStreamedTool) {
+    state.closedStreamedTool = true;
+    const primary = state.toolCalls.get(state.streamedToolIndex);
+    if (primary) {
+      if (!primary.streamedHeader) {
+        const text = formatToolCallsPayload([primary]);
+        state.sawContent = true;
+        handlers.onDelta({ content: text });
+      } else {
+        const remaining = primary.argumentsText.slice(primary.streamedArgsLen);
+        const needsEmptyObj = primary.argumentsText.trim().length === 0 ? "{}" : "";
+        state.sawContent = true;
+        handlers.onDelta({ content: `${remaining}${needsEmptyObj}}` });
+      }
+    }
+    const extra = ordered.slice(1);
+    if (extra.length > 0) {
+      state.sawContent = true;
+      handlers.onDelta({ content: `\n${formatToolCallsPayload(extra)}` });
+    }
+    return;
+  }
+
+  const prefix = state.sawContentText ? "\n\n" : "";
+  state.sawContent = true;
+  handlers.onDelta({ content: `${prefix}${formatToolCallsPayload(ordered)}` });
 }
 
 function handlePayload(payload: unknown, state: StreamState, handlers: StreamHandlers): void {
@@ -104,7 +215,27 @@ function handlePayload(payload: unknown, state: StreamState, handlers: StreamHan
   }
   if (content) {
     state.sawContent = true;
+    state.sawContentText = true;
     handlers.onDelta({ content });
+  }
+  if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0) {
+    handleToolCallDeltas(delta.tool_calls, state, handlers);
+  } else if (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0) {
+    const calls = message.tool_calls
+      .filter(isRecord)
+      .map((entry) => {
+        const fn = isRecord(entry.function) ? entry.function : null;
+        return {
+          name: typeof fn?.name === "string" ? fn.name : "",
+          argumentsText: typeof fn?.arguments === "string" ? fn.arguments : JSON.stringify(fn?.arguments ?? {}),
+        };
+      })
+      .filter((entry) => entry.name || entry.argumentsText);
+    if (calls.length > 0) {
+      const prefix = state.sawContentText ? "\n\n" : "";
+      state.sawContent = true;
+      handlers.onDelta({ content: `${prefix}${formatToolCallsPayload(calls)}` });
+    }
   }
   if (typeof choice.finish_reason === "string" && choice.finish_reason) {
     state.finishReason = choice.finish_reason;
@@ -165,7 +296,11 @@ export async function streamChatCompletion(
     finishReason: null,
     warnings: [],
     sawContent: false,
+    sawContentText: false,
     malformedChunks: 0,
+    toolCalls: new Map(),
+    streamedToolIndex: null,
+    closedStreamedTool: false,
   };
 
   if (!contentType.includes("text/event-stream") || !response.body) {
@@ -215,6 +350,7 @@ export async function streamChatCompletion(
     }
     consume(parser.push(decoder.decode()));
     consume(parser.end());
+    finalizeToolCalls(state, handlers);
   } catch (error) {
     throw toNetworkError(error);
   } finally {

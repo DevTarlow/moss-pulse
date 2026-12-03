@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 const VIEW_WIDTH = 1000;
 const VIEW_HEIGHT = 200;
@@ -40,76 +40,81 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
     lastSampleAtRef.current = performance.now();
   }, [samples.length]);
 
-  useEffect(() => {
-    let frame = 0;
-    let active = true;
+  const draw = useCallback((): void => {
     const reducedMotion =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const values = samplesRef.current;
+    const ghost = baselineRef.current;
+    const isRunning = runningRef.current;
+    const now = performance.now();
+    const extrapolation =
+      isRunning && !reducedMotion && values.length > 0
+        ? Math.min(SAMPLE_SECONDS, (now - lastSampleAtRef.current) / 1000)
+        : 0;
 
-    const draw = (): void => {
-      const values = samplesRef.current;
-      const ghost = baselineRef.current;
-      const isRunning = runningRef.current;
-      const now = performance.now();
-      const extrapolation =
-        isRunning && !reducedMotion && values.length > 0
-          ? Math.min(SAMPLE_SECONDS, (now - lastSampleAtRef.current) / 1000)
-          : 0;
+    const plotted = values.length === 1 ? [values[0] ?? 0, values[0] ?? 0] : values;
+    const liveDuration =
+      values.length > 0
+        ? values.length === 1
+          ? SAMPLE_SECONDS
+          : (values.length - 1) * SAMPLE_SECONDS + extrapolation
+        : 0;
+    const ghostDuration =
+      ghost.length > 0 ? Math.max(SAMPLE_SECONDS, (ghost.length - 1) * SAMPLE_SECONDS) : 0;
+    const domain = Math.max(5, liveDuration, ghostDuration);
+    const maxValue = Math.max(10, ...plotted, ...ghost) * 1.15;
 
-      const plotted = values.length === 1 ? [values[0] ?? 0, values[0] ?? 0] : values;
-      const liveDuration =
-        values.length > 0
-          ? values.length === 1
-            ? SAMPLE_SECONDS
-            : (values.length - 1) * SAMPLE_SECONDS + extrapolation
-          : 0;
-      const ghostDuration =
-        ghost.length > 0 ? Math.max(SAMPLE_SECONDS, (ghost.length - 1) * SAMPLE_SECONDS) : 0;
-      const domain = Math.max(5, liveDuration, ghostDuration);
-      const maxValue = Math.max(10, ...plotted, ...ghost) * 1.15;
+    const livePoints = pointsFor(plotted, domain, maxValue);
+    const headTime = liveDuration;
+    const headX = (headTime / domain) * VIEW_WIDTH;
+    const lastValue = values.length > 0 ? values[values.length - 1] ?? 0 : 0;
+    const headY = VIEW_HEIGHT - (Math.min(lastValue, maxValue) / maxValue) * (VIEW_HEIGHT - 10) - 5;
 
-      const livePoints = pointsFor(plotted, domain, maxValue);
-      const headTime = liveDuration;
-      const headX = (headTime / domain) * VIEW_WIDTH;
-      const lastValue = values.length > 0 ? values[values.length - 1] ?? 0 : 0;
-      const headY = VIEW_HEIGHT - (Math.min(lastValue, maxValue) / maxValue) * (VIEW_HEIGHT - 10) - 5;
+    const showLiveLine = values.length >= 2 || (values.length === 1 && isRunning);
+    const live = showLiveLine ? `${livePoints} ${headX.toFixed(2)},${headY.toFixed(2)}` : "";
+    liveRef.current?.setAttribute("points", live);
 
-      const showLiveLine = values.length >= 2 || (values.length === 1 && isRunning);
-      const live = showLiveLine ? `${livePoints} ${headX.toFixed(2)},${headY.toFixed(2)}` : "";
-      liveRef.current?.setAttribute("points", live);
+    areaRef.current?.setAttribute(
+      "d",
+      showLiveLine
+        ? `M 0,${VIEW_HEIGHT} L ${livePoints.replace(/ /g, " L ")} L ${headX.toFixed(2)},${VIEW_HEIGHT} Z`
+        : "",
+    );
 
-      areaRef.current?.setAttribute(
-        "d",
-        showLiveLine
-          ? `M 0,${VIEW_HEIGHT} L ${livePoints.replace(/ /g, " L ")} L ${headX.toFixed(2)},${VIEW_HEIGHT} Z`
-          : "",
-      );
+    const ghostPlotted = ghost.length === 1 ? [ghost[0] ?? 0, ghost[0] ?? 0] : ghost;
+    ghostRef.current?.setAttribute("points", ghost.length > 0 ? pointsFor(ghostPlotted, domain, maxValue) : "");
 
-      const ghostPlotted = ghost.length === 1 ? [ghost[0] ?? 0, ghost[0] ?? 0] : ghost;
-      ghostRef.current?.setAttribute("points", ghost.length > 0 ? pointsFor(ghostPlotted, domain, maxValue) : "");
-
-      if (headRef.current) {
-        headRef.current.setAttribute("cx", headX.toFixed(2));
-        headRef.current.setAttribute("cy", headY.toFixed(2));
-        headRef.current.setAttribute("opacity", showLiveLine ? "1" : "0");
-      }
-    };
-
-    draw();
-    if (running && !reducedMotion) {
-      const loop = (): void => {
-        if (!active) return;
-        draw();
-        frame = window.requestAnimationFrame(loop);
-      };
-      frame = window.requestAnimationFrame(loop);
+    if (headRef.current) {
+      headRef.current.setAttribute("cx", headX.toFixed(2));
+      headRef.current.setAttribute("cy", headY.toFixed(2));
+      headRef.current.setAttribute("opacity", showLiveLine ? "1" : "0");
     }
+  }, []);
+
+  useEffect(() => {
+    draw();
+  }, [draw, samples, baseline, running]);
+
+  useEffect(() => {
+    const reducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!running || reducedMotion) return;
+
+    let frame = 0;
+    let active = true;
+    const loop = (): void => {
+      if (!active) return;
+      draw();
+      frame = window.requestAnimationFrame(loop);
+    };
+    frame = window.requestAnimationFrame(loop);
     return () => {
       active = false;
       window.cancelAnimationFrame(frame);
     };
-  });
+  }, [draw, running]);
 
   return (
     <div className="relative h-full w-full" style={height === undefined ? undefined : { height }}>

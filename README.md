@@ -121,10 +121,13 @@ VRAM, power, temperature) with thin sage bars that turn terracotta above 80 °C 
 95 % VRAM; system strip (CPU %, RAM, swap).
 
 **Runner (left).** Switch between **Single Prompt** and **Lab Suite**. The suite
-card lists its steps, kinds and sampling temperatures; prompts expand inline.
-Streaming output separates the muted reasoning card from the final response and
-renders fenced code blocks (pure-JSON tool output is pretty-printed). `Run` is
-also `⌘/Ctrl+Enter`; `Esc` stops a running bench.
+card lists its steps, kinds, sampling temperatures and token caps, with an
+optional **Max tokens** override when running verbose reasoning models; prompts
+expand inline. Streaming output separates the muted reasoning card from the
+final response, renders fenced code blocks (pure-JSON and OpenAI `tool_calls`
+outputs are pretty-printed), shows lightweight `expect` validation chips, and
+flags token-limit truncations (`finish_reason: length`) without collapsing the
+reasoning trace. `Run` is also `⌘/Ctrl+Enter`; `Esc` stops a running bench.
 
 **Pulse (right).** Large monospace decode (`tg`) readout, prompt eval (`pp`), TTFT,
 total tokens split by thinking/output, elapsed time, the live pulse sparkline,
@@ -212,10 +215,11 @@ fetched from a CDN.
 ## Testing & verification
 
 ```bash
-npm run typecheck   # server (NodeNext), client (bundler), tests — all noEmit
-npm test            # 45 Vitest tests: parsers, splitter, DB, settings, stream, runner, routes
-npm run test:e2e    # build + Playwright: 9 tests against a mock llama-server
-npm run verify      # typecheck + tests + build + Playwright
+npm run typecheck    # server (NodeNext), client (bundler), tests — all noEmit
+npm test             # 51 Vitest tests: parsers, splitter, expect, DB, settings, stream, runner, routes
+npm run test:e2e     # build + Playwright: 11 tests against a mock llama-server
+npm run test:e2e:live # Playwright live smoke test against http://127.0.0.1:4173 (or MOSS_PULSE_LIVE_URL)
+npm run verify       # typecheck + tests + build + Playwright
 ```
 
 The Playwright suite starts its own app (`:4175`) and mock `llama-server`

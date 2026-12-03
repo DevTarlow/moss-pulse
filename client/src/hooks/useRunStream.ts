@@ -7,6 +7,7 @@ import type {
   RunRequest,
   RunSummary,
   StepMetrics,
+  StepValidationResult,
   SuiteStepKind,
 } from "@shared/types";
 import { errorMessage } from "../lib/api";
@@ -20,6 +21,7 @@ export interface RunStepView {
   id: string;
   label: string;
   kind: SuiteStepKind;
+  maxTokens: number | null;
   status: StepStatus;
   thinking: string;
   output: string;
@@ -27,6 +29,7 @@ export interface RunStepView {
   samples: number[];
   rowId: string | null;
   finishReason: string | null;
+  validation: StepValidationResult | null;
 }
 
 export interface RunStreamState {
@@ -42,7 +45,7 @@ export interface RunStreamState {
   error: { code: string; message: string } | null;
 }
 
-const initialState: RunStreamState = {
+export const initialRunStreamState: RunStreamState = {
   status: "idle",
   runId: null,
   mode: null,
@@ -58,7 +61,7 @@ const initialState: RunStreamState = {
 const MAX_TEXT = 200_000;
 const MAX_SAMPLES = 1200;
 
-type Action =
+export type RunStreamAction =
   | { type: "start" }
   | { type: "event"; event: RunEvent }
   | { type: "deltas"; deltas: Array<{ index: number; channel: DeltaChannel; text: string }> }
@@ -66,6 +69,7 @@ type Action =
   | { type: "localError"; message: string };
 
 function appendText(current: string, text: string): string {
+  if (!text) return current;
   const next = current + text;
   return next.length > MAX_TEXT ? next.slice(next.length - MAX_TEXT) : next;
 }
@@ -82,21 +86,34 @@ function updateStep(
   };
 }
 
-function reducer(state: RunStreamState, action: Action): RunStreamState {
+export function runStreamReducer(state: RunStreamState, action: RunStreamAction): RunStreamState {
   switch (action.type) {
     case "start":
-      return { ...initialState, status: "starting" };
+      return { ...initialRunStreamState, status: "starting" };
     case "deltas": {
-      let next = state;
+      if (action.deltas.length === 0) return state;
+      const grouped = new Map<number, { thinking: string; output: string }>();
       for (const delta of action.deltas) {
-        next = updateStep(next, delta.index, (step) => ({
-          ...step,
-          ...(delta.channel === "thinking"
-            ? { thinking: appendText(step.thinking, delta.text) }
-            : { output: appendText(step.output, delta.text) }),
-        }));
+        let bucket = grouped.get(delta.index);
+        if (!bucket) {
+          bucket = { thinking: "", output: "" };
+          grouped.set(delta.index, bucket);
+        }
+        if (delta.channel === "thinking") bucket.thinking += delta.text;
+        else bucket.output += delta.text;
       }
-      return next;
+      let changed = false;
+      const steps = state.steps.map((step) => {
+        const bucket = grouped.get(step.index);
+        if (!bucket || (!bucket.thinking && !bucket.output)) return step;
+        changed = true;
+        return {
+          ...step,
+          ...(bucket.thinking ? { thinking: appendText(step.thinking, bucket.thinking) } : {}),
+          ...(bucket.output ? { output: appendText(step.output, bucket.output) } : {}),
+        };
+      });
+      return changed ? { ...state, steps } : state;
     }
     case "localStopped":
       return { ...state, status: "stopped" };
@@ -122,6 +139,7 @@ function reducer(state: RunStreamState, action: Action): RunStreamState {
               id: descriptor.id,
               label: descriptor.label,
               kind: descriptor.kind,
+              maxTokens: typeof descriptor.maxTokens === "number" ? descriptor.maxTokens : null,
               status: "pending",
               thinking: "",
               output: "",
@@ -129,6 +147,7 @@ function reducer(state: RunStreamState, action: Action): RunStreamState {
               samples: [],
               rowId: null,
               finishReason: null,
+              validation: null,
             })),
           };
         case "step.started":
@@ -152,6 +171,7 @@ function reducer(state: RunStreamState, action: Action): RunStreamState {
             metrics: event.metrics,
             samples: event.sparkline.length > 0 ? event.sparkline : step.samples,
             finishReason: event.finishReason,
+            validation: event.validation ?? null,
           }));
         case "step.saved":
           return updateStep(state, event.index, (step) => ({
@@ -195,7 +215,7 @@ export interface UseRunStreamOptions {
 }
 
 export function useRunStream(options: UseRunStreamOptions = {}) {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatch] = useReducer(runStreamReducer, initialRunStreamState);
   const abortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | null>(null);
   const optionsRef = useRef(options);

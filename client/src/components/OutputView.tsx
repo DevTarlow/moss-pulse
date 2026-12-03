@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { RunStepView, StreamStatus } from "../hooks/useRunStream";
 import { CopyIcon, ChevronIcon } from "./Icons";
 import { RichText } from "./RichText";
@@ -25,10 +25,12 @@ function asPrettyJson(text: string): string | null {
   }
 }
 
-function stepTone(status: RunStepView["status"]): "moss" | "ember" | "muted" | "line" {
-  if (status === "done") return "moss";
-  if (status === "error") return "ember";
-  if (status === "running") return "moss";
+function stepTone(step: RunStepView): "moss" | "ember" | "muted" | "line" {
+  if (step.status === "error") return "ember";
+  if (step.status === "done" && (step.finishReason === "length" || step.validation?.passed === false)) {
+    return "ember";
+  }
+  if (step.status === "done" || step.status === "running") return "moss";
   return "line";
 }
 
@@ -38,10 +40,11 @@ function ThinkingCard({ step, live }: { step: RunStepView; live: boolean }) {
   const preRef = useRef<HTMLPreElement | null>(null);
   const pinnedRef = useRef(true);
   const finished = step.status === "done" || step.status === "error";
+  const keepOpenOnTruncation = step.finishReason === "length" && !step.output.trim();
 
   useEffect(() => {
-    if (finished && !touchedRef.current) setOpen(false);
-  }, [finished]);
+    if (finished && !touchedRef.current && !keepOpenOnTruncation) setOpen(false);
+  }, [finished, keepOpenOnTruncation]);
 
   useEffect(() => {
     const element = preRef.current;
@@ -103,7 +106,7 @@ export function OutputView({
   const pinnedRef = useRef(true);
   const selected = steps.find((step) => step.index === selectedIndex) ?? steps[0] ?? null;
   const contentLength = selected ? selected.output.length + selected.thinking.length : 0;
-  const prettyJson = selected?.output ? asPrettyJson(selected.output) : null;
+  const prettyJson = useMemo(() => (selected?.output ? asPrettyJson(selected.output) : null), [selected?.output]);
 
   useEffect(() => {
     pinnedRef.current = true;
@@ -134,7 +137,7 @@ export function OutputView({
                     step.index === selectedIndex ? "bg-moss-soft text-moss" : "text-ink-faint hover:text-ink"
                   }`}
                 >
-                  <StatusDot tone={stepTone(step.status)} pulse={step.status === "running"} />
+                  <StatusDot tone={stepTone(step)} pulse={step.status === "running"} />
                   <span className="max-w-[110px] truncate">{step.label}</span>
                 </button>
               ))}
@@ -146,6 +149,20 @@ export function OutputView({
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {selected?.validation ? (
+            <span
+              title={selected.validation.detail ?? selected.validation.label}
+              className={`chip ${
+                selected.validation.passed
+                  ? "border-moss/30 bg-moss-soft text-moss"
+                  : "border-ember/30 bg-ember-soft text-ember"
+              }`}
+            >
+              {selected.validation.label}
+            </span>
+          ) : selected && selected.finishReason === "length" && !running ? (
+            <span className="chip border-ember/30 bg-ember-soft text-ember">truncated</span>
+          ) : null}
           {selected ? (
             <span className="hidden font-mono text-[9px] text-ink-faint sm:inline">
               {selected.metrics?.thinkingTokens ?? 0} think · {selected.metrics?.outputTokens ?? 0} out
@@ -179,6 +196,16 @@ export function OutputView({
 
         {selected ? (
           <>
+            {!running && selected.finishReason === "length" ? (
+              <div
+                role="status"
+                className="mb-3 rounded-[7px] border border-ember/30 bg-ember-soft px-3 py-2 font-mono text-[10.5px] leading-5 text-ember"
+              >
+                {selected.output.trim()
+                  ? `Output truncated at the ${selected.maxTokens ? `${selected.maxTokens.toLocaleString("en-US")}-token` : "token"} limit (finish_reason: length). Increase Max tokens and re-run.`
+                  : `The ${selected.maxTokens ? `${selected.maxTokens.toLocaleString("en-US")}-token` : "token"} limit was reached while the model was still reasoning. Increase Max tokens and re-run.`}
+              </div>
+            ) : null}
             <ThinkingCard key={`${runId ?? "idle"}-${selected.index}`} step={selected} live={running} />
             {selected.output.trim() ? (
               prettyJson ? (
@@ -188,11 +215,9 @@ export function OutputView({
               ) : (
                 <RichText text={selected.output} />
               )
-            ) : selected.thinking && !running ? (
+            ) : selected.thinking && !running && selected.finishReason !== "length" ? (
               <p className="font-mono text-[10px] leading-5 text-ink-faint">
-                {selected.finishReason === "length"
-                  ? "The token limit was reached while the model was still reasoning."
-                  : "No final answer tokens were produced for this step."}
+                No final answer tokens were produced for this step.
               </p>
             ) : status === "starting" ? (
               <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.1em] text-ink-faint">

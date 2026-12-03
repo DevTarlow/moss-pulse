@@ -157,11 +157,18 @@ export interface StepMetrics {
   elapsedMs: number;
 }
 
+export interface StepValidationResult {
+  passed: boolean;
+  label: string;
+  detail?: string;
+}
+
 export interface RunStepDescriptor {
   index: number;
   id: string;
   label: string;
   kind: SuiteStepKind;
+  maxTokens: number;
 }
 
 export interface RunRow {
@@ -193,6 +200,7 @@ export interface RunStepSummary {
   sparkline: number[];
   rowId: string | null;
   finishReason: string | null;
+  validation?: StepValidationResult | null;
 }
 
 export interface RunSummary {
@@ -258,6 +266,7 @@ export type RunEvent =
       finishReason: string | null;
       usage: Usage | null;
       timings: Timings | null;
+      validation?: StepValidationResult | null;
     }
   | {
       type: "step.saved";

@@ -15,11 +15,21 @@ const DEFAULT_MODELS = {
   data: [{ id: "moss-test", object: "model" }],
 };
 
+export interface FakeToolCall {
+  index?: number;
+  id?: string;
+  name: string;
+  argumentsChunks: string[];
+}
+
 export interface FakeLlamaOptions {
   props?: unknown;
   models?: unknown;
   chunks?: string[];
   reasoningChunks?: string[];
+  toolCalls?: FakeToolCall[];
+  finishReason?: string;
+  completionTokens?: number;
   chunkDelayMs?: number;
   status?: number;
   nonStreaming?: boolean;
@@ -48,11 +58,15 @@ function sendJson(response: http.ServerResponse, status: number, body: unknown):
 
 export async function startFakeLlama(options: FakeLlamaOptions = {}): Promise<FakeLlama> {
   const requests: Array<Record<string, unknown>> = [];
-  const chunks = options.chunks ?? ["Hello", " from", " the", " lab"];
+  const chunks = options.chunks ?? (options.toolCalls ? [] : ["Hello", " from", " the", " lab"]);
   const reasoningChunks = options.reasoningChunks ?? [];
+  const toolCalls = options.toolCalls ?? [];
+  const finishReason = options.finishReason ?? (toolCalls.length > 0 ? "tool_calls" : "stop");
   const chunkDelayMs = options.chunkDelayMs ?? 0;
   const includeTimings = options.includeTimings ?? true;
-  const completionTokens = chunks.length;
+  const completionTokens =
+    options.completionTokens ??
+    Math.max(1, chunks.length + toolCalls.reduce((sum, call) => sum + call.argumentsChunks.length, 0));
   const timings = {
     prompt_n: 10,
     prompt_ms: 100,
@@ -106,8 +120,20 @@ export async function startFakeLlama(options: FakeLlamaOptions = {}): Promise<Fa
         choices: [
           {
             index: 0,
-            message: { role: "assistant", content: chunks.join("") },
-            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: chunks.join(""),
+              ...(toolCalls.length > 0
+                ? {
+                    tool_calls: toolCalls.map((call, idx) => ({
+                      id: call.id ?? `call_${idx}`,
+                      type: "function",
+                      function: { name: call.name, arguments: call.argumentsChunks.join("") },
+                    })),
+                  }
+                : {}),
+            },
+            finish_reason: finishReason,
           },
         ],
         usage,
@@ -144,11 +170,40 @@ export async function startFakeLlama(options: FakeLlamaOptions = {}): Promise<Fa
       if (!write({ choices: [{ index: 0, delta: { content: token }, finish_reason: null }] })) return;
       if (chunkDelayMs > 0) await sleep(chunkDelayMs);
     }
+    for (let idx = 0; idx < toolCalls.length; idx += 1) {
+      const call = toolCalls[idx];
+      if (!call) continue;
+      const callIndex = call.index ?? idx;
+      if (!write({
+        choices: [{
+          index: 0,
+          delta: {
+            tool_calls: [{
+              index: callIndex,
+              id: call.id ?? `call_${callIndex}`,
+              type: "function",
+              function: { name: call.name, arguments: "" },
+            }],
+          },
+          finish_reason: null,
+        }],
+      })) return;
+      for (const argChunk of call.argumentsChunks) {
+        if (!write({
+          choices: [{
+            index: 0,
+            delta: { tool_calls: [{ index: callIndex, function: { arguments: argChunk } }] },
+            finish_reason: null,
+          }],
+        })) return;
+        if (chunkDelayMs > 0) await sleep(chunkDelayMs);
+      }
+    }
     if (closed) return;
 
     if (options.badChunk) response.write("data: {not json\n\n");
 
-    write({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] });
+    write({ choices: [{ index: 0, delta: {}, finish_reason: finishReason }] });
     write({ choices: [], usage, ...(includeTimings ? { timings } : {}) });
     if (!closed) {
       response.write("data: [DONE]\n\n");

@@ -21,6 +21,9 @@ const CHAT_TEMPLATE =
 const FENCE = "```";
 
 const PYTHON_RESPONSE = [
+  "<think>",
+  "Use os.walk so we can prune .git and node_modules from dirnames in-place, then sort relative paths.",
+  "</think>",
   `${FENCE}python`,
   "#!/usr/bin/env python3",
   '"""Count non-blank lines under a directory, skipping .git and node_modules."""',
@@ -154,8 +157,15 @@ async function handleChat(request, response) {
   const promptText = messages
     .map((message) => (typeof message?.content === "string" ? message.content : ""))
     .join("\n");
+  const useToolCallDelta =
+    Array.isArray(parsed?.tools) && parsed.tools.length > 0 && promptText.toLowerCase().includes("create_ticket");
   const answer = selectResponse(promptText);
-  const tokens = tokenize(answer);
+  const allTokens = tokenize(answer);
+  const rawMax = Number(parsed?.max_tokens);
+  const maxTokens = Number.isFinite(rawMax) && rawMax > 0 ? Math.round(rawMax) : null;
+  const truncated = maxTokens !== null && allTokens.length > maxTokens;
+  const tokens = truncated ? allTokens.slice(0, maxTokens) : allTokens;
+  const finishReason = truncated ? "length" : useToolCallDelta ? "tool_calls" : "stop";
 
   const id = `chatcmpl-moss-${Date.now().toString(36)}`;
   const created = Math.floor(Date.now() / 1000);
@@ -200,29 +210,72 @@ async function handleChat(request, response) {
   if (closed) return;
 
   const decodeStart = Date.now();
-  for (const token of tokens) {
-    if (closed) return;
+  let predictedN = 0;
+  if (useToolCallDelta && !truncated) {
+    const argsJson = JSON.stringify({
+      title: "Scanner upload freezes pulse chart after ~12s",
+      priority: "high",
+      assignee: "lab-ops",
+      tags: ["scanner", "upload"],
+    });
+    const argTokens = tokenize(argsJson);
+    predictedN = 1 + argTokens.length;
     if (!send({
       id,
       object: "chat.completion.chunk",
       created,
       model,
-      choices: [{ index: 0, delta: { content: token }, finish_reason: null }],
+      choices: [{
+        index: 0,
+        delta: { tool_calls: [{ index: 0, id: "call_mock_1", type: "function", function: { name: "create_ticket", arguments: "" } }] },
+        finish_reason: null,
+      }],
     })) {
       return;
     }
-    await sleep(perTokenMs * (0.72 + Math.random() * 0.56));
+    await sleep(perTokenMs);
+    for (const token of argTokens) {
+      if (closed) return;
+      if (!send({
+        id,
+        object: "chat.completion.chunk",
+        created,
+        model,
+        choices: [{
+          index: 0,
+          delta: { tool_calls: [{ index: 0, function: { arguments: token } }] },
+          finish_reason: null,
+        }],
+      })) {
+        return;
+      }
+      await sleep(perTokenMs * (0.72 + Math.random() * 0.56));
+    }
+  } else {
+    predictedN = tokens.length;
+    for (const token of tokens) {
+      if (closed) return;
+      if (!send({
+        id,
+        object: "chat.completion.chunk",
+        created,
+        model,
+        choices: [{ index: 0, delta: { content: token }, finish_reason: null }],
+      })) {
+        return;
+      }
+      await sleep(perTokenMs * (0.72 + Math.random() * 0.56));
+    }
   }
 
   const predictedMs = Math.max(1, Date.now() - decodeStart);
-  const predictedN = tokens.length;
 
   send({
     id,
     object: "chat.completion.chunk",
     created,
     model,
-    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+    choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
   });
   send({
     id,

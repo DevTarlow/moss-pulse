@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunEvent } from "../shared/types.js";
-import { RunManager } from "../server/services/runner.js";
+import { RunManager, aggregateMetrics } from "../server/services/runner.js";
 import { RunsDatabase } from "../server/services/db.js";
 import { ModelPropsService } from "../server/services/modelProps.js";
 import { SettingsService } from "../server/services/settings.js";
@@ -151,5 +151,51 @@ describe("RunManager", () => {
     expect(events.some((event) => event.type === "run.completed")).toBe(false);
     expect(db.count()).toBe(0);
     db.close();
+  });
+
+  it("keeps outputTokens at 0 when truncated while still reasoning", async () => {
+    const { runner, db } = await setup({
+      chunks: ["<think>still reasoning step one", " step two"],
+      reasoningChunks: [],
+      finishReason: "length",
+      completionTokens: 900,
+    });
+    const prepared = await runner.prepare({ mode: "suite", suiteId: "core-lab-v1", maxTokens: 900 });
+    expect(prepared.steps[0]?.maxTokens).toBe(900);
+
+    const events: RunEvent[] = [];
+    await runner.run(prepared, (event) => events.push(event));
+
+    const firstMetrics = events.find((event) => event.type === "step.metrics" && event.index === 0);
+    expect(firstMetrics?.type === "step.metrics").toBe(true);
+    if (firstMetrics?.type === "step.metrics") {
+      expect(firstMetrics.finishReason).toBe("length");
+      expect(firstMetrics.metrics.thinkingTokens).toBe(900);
+      expect(firstMetrics.metrics.outputTokens).toBe(0);
+      expect(firstMetrics.validation).toMatchObject({ passed: false, label: "truncated" });
+    }
+    db.close();
+  });
+
+  it("weights aggregate decodeTps by totalTokens including thinkingTokens", () => {
+    const base = {
+      ttftMs: 100,
+      promptTps: 500,
+      promptMs: 10,
+      predictedMs: 1000,
+      promptTokens: 50,
+      elapsedMs: 1000,
+    };
+    const summary = aggregateMetrics(
+      [
+        { ...base, decodeTps: 100, thinkingTokens: 900, outputTokens: 0, totalTokens: 900 },
+        { ...base, decodeTps: 50, thinkingTokens: 0, outputTokens: 100, totalTokens: 100 },
+      ],
+      2000,
+    );
+    expect(summary.decodeTps).toBe(95);
+    expect(summary.thinkingTokens).toBe(900);
+    expect(summary.outputTokens).toBe(100);
+    expect(summary.totalTokens).toBe(1000);
   });
 });

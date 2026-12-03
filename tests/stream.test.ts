@@ -90,4 +90,45 @@ describe("streamChatCompletion", () => {
     );
     await waitFor(() => deltas.length >= 2);
   });
+
+  it("streams OpenAI delta.tool_calls into a JSON object payload", async () => {
+    const server = await fake({
+      toolCalls: [
+        {
+          name: "create_ticket",
+          argumentsChunks: ['{"title":"Freeze"', ',"priority":"high"}'],
+        },
+      ],
+    });
+    let text = "";
+    const result = await streamChatCompletion(request(server.url), {
+      onDelta: (delta) => {
+        if (delta.content) text += delta.content;
+      },
+    });
+    expect(result.finishReason).toBe("tool_calls");
+    expect(JSON.parse(text)).toEqual({
+      name: "create_ticket",
+      arguments: { title: "Freeze", priority: "high" },
+    });
+  });
+
+  it("handles non-streaming message.tool_calls and length finish_reason", async () => {
+    const server = await fake({
+      nonStreaming: true,
+      finishReason: "length",
+      toolCalls: [{ name: "create_ticket", argumentsChunks: ['{"title":"Partial"}'] }],
+    });
+    let text = "";
+    const result = await streamChatCompletion(request(server.url), {
+      onDelta: (delta) => {
+        if (delta.content) text += delta.content;
+      },
+    });
+    expect(result.finishReason).toBe("length");
+    expect(JSON.parse(text)).toEqual({
+      name: "create_ticket",
+      arguments: { title: "Partial" },
+    });
+  });
 });

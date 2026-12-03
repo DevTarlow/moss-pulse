@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createSseParser, serializeSseEvent } from "../shared/sse.js";
 import type { TelemetryFrame } from "../shared/types.js";
 import { ThinkSplitter, estimateTokens } from "../server/services/thinkSplitter.js";
+import { evaluateStepExpect } from "../server/services/expect.js";
 import {
   TelemetryService,
   cpuPercent,
@@ -91,7 +92,45 @@ describe("ThinkSplitter", () => {
     expect(estimateTokens("")).toBe(0);
     expect(estimateTokens("  ")).toBe(0);
     expect(estimateTokens("moss")).toBe(1);
+    expect(estimateTokens("def count_non_blank():")).toBe(6);
     expect(estimateTokens("a".repeat(40))).toBe(10);
+  });
+
+  it("accumulates char totals across small chunks without rounding inflation", () => {
+    const splitter = new ThinkSplitter(() => undefined);
+    for (const ch of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
+      splitter.pushContent(ch);
+    }
+    splitter.flush();
+    expect(splitter.outputTokens).toBe(2);
+  });
+});
+
+describe("evaluateStepExpect", () => {
+  it("validates fenced language blocks, JSON payloads, unique solutions, and truncation", () => {
+    expect(evaluateStepExpect({ language: "python" }, "```python\nprint(1)\n```", "stop")).toMatchObject({
+      passed: true,
+      label: "python block ok",
+    });
+    expect(evaluateStepExpect({ language: "python" }, "no code here", "stop")).toMatchObject({
+      passed: false,
+      label: "expected python block",
+    });
+    expect(evaluateStepExpect({ json: true }, '{"name":"create_ticket","arguments":{}}', "tool_calls")).toMatchObject({
+      passed: true,
+      label: "valid JSON",
+    });
+    expect(evaluateStepExpect({ json: true }, "{bad json", "stop")).toMatchObject({
+      passed: false,
+      label: "invalid JSON",
+    });
+    expect(
+      evaluateStepExpect({ uniqueSolution: true }, "Steps...\nA=June/fern; B=Kavi/lichen; C=Mara/moss", "stop"),
+    ).toMatchObject({ passed: true, label: "solution format ok" });
+    expect(evaluateStepExpect({ language: "python" }, "", "length")).toMatchObject({
+      passed: false,
+      label: "truncated",
+    });
   });
 });
 

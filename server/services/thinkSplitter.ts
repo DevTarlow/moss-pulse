@@ -7,7 +7,6 @@ const ALL_TAGS = [...OPEN_TAGS, ...CLOSE_TAGS];
 export function estimateTokens(text: string): number {
   const trimmed = text.trim();
   if (!trimmed) return 0;
-  if (trimmed.length <= 24) return 1;
   return Math.max(1, Math.round(trimmed.length / 4));
 }
 
@@ -45,6 +44,8 @@ function findFirstTag(text: string, tags: readonly string[]): { index: number; l
 export class ThinkSplitter {
   private mode: DeltaChannel = "output";
   private pending = "";
+  private thinkingChars = 0;
+  private outputChars = 0;
   private thinkingCount = 0;
   private outputCount = 0;
 
@@ -101,9 +102,15 @@ export class ThinkSplitter {
 
   private emit(channel: DeltaChannel, text: string): void {
     if (!text) return;
-    const tokens = estimateTokens(text);
-    if (channel === "thinking") this.thinkingCount += tokens;
-    else this.outputCount += tokens;
+    if (text.trim().length > 0) {
+      if (channel === "thinking") {
+        this.thinkingChars += text.length;
+        this.thinkingCount = Math.max(1, Math.round(this.thinkingChars / 4));
+      } else {
+        this.outputChars += text.length;
+        this.outputCount = Math.max(1, Math.round(this.outputChars / 4));
+      }
+    }
     this.onDelta(channel, text);
   }
 }

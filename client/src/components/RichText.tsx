@@ -1,3 +1,5 @@
+import { memo, useMemo } from "react";
+
 interface Block {
   type: "text" | "code";
   content: string;
@@ -39,8 +41,8 @@ export function splitFencedBlocks(text: string): Block[] {
   return blocks;
 }
 
-export function RichText({ text }: { text: string }) {
-  const blocks = splitFencedBlocks(text);
+export const RichText = memo(function RichText({ text }: { text: string }) {
+  const blocks = useMemo(() => splitFencedBlocks(text), [text]);
   return (
     <div className="space-y-3">
       {blocks.map((block, index) =>
@@ -63,4 +65,4 @@ export function RichText({ text }: { text: string }) {
       )}
     </div>
   );
-}
+});

@@ -15,14 +15,15 @@ import type { RunsDatabase } from "./db.js";
 import type { ModelPropsService } from "./modelProps.js";
 import type { SettingsService } from "./settings.js";
 import { streamChatCompletion, type ChatMessage, type StreamDelta, type StreamResult } from "./llamaStream.js";
+import { evaluateStepExpect } from "./expect.js";
 import { HttpError } from "./httpError.js";
-import { ThinkSplitter } from "./thinkSplitter.js";
+import { ThinkSplitter, estimateTokens } from "./thinkSplitter.js";
 import type { TelemetryService } from "./telemetry.js";
 import { assertAllowedBaseUrl } from "./url.js";
 
 const SAMPLE_MS = 250;
 const DEFAULT_TEMPERATURE = 0.7;
-const DEFAULT_MAX_TOKENS = 1024;
+const DEFAULT_MAX_TOKENS = 4096;
 
 export interface PreparedStep {
   id: string;
@@ -33,6 +34,7 @@ export interface PreparedStep {
   temperature: number;
   maxTokens: number;
   tools?: unknown[];
+  expect?: Record<string, unknown>;
 }
 
 export interface PreparedRun {
@@ -145,7 +147,7 @@ export function aggregateMetrics(steps: StepMetrics[], elapsedMs: number): StepM
       steps.map((step) => ({ value: step.promptTps, weight: step.promptTokens ?? 0 })),
     ),
     decodeTps: weightedAverage(
-      steps.map((step) => ({ value: step.decodeTps, weight: step.outputTokens })),
+      steps.map((step) => ({ value: step.decodeTps, weight: step.totalTokens })),
     ),
     promptMs: sumNullable(steps.map((step) => step.promptMs)),
     predictedMs: sumNullable(steps.map((step) => step.predictedMs)),
@@ -230,6 +232,7 @@ export class RunManager {
           id: step.id,
           label: step.label,
           kind: step.kind,
+          maxTokens: step.maxTokens,
         })),
       });
 
@@ -315,8 +318,9 @@ export class RunManager {
           cleanSystemPrompt(request.systemPrompt) ??
           cleanSystemPrompt(suite.systemPrompt),
         temperature: step.temperature ?? request.temperature ?? DEFAULT_TEMPERATURE,
-        maxTokens: step.maxTokens ?? request.maxTokens ?? DEFAULT_MAX_TOKENS,
+        maxTokens: request.maxTokens ?? step.maxTokens ?? DEFAULT_MAX_TOKENS,
         ...(step.tools ? { tools: step.tools } : {}),
+        ...(step.expect ? { expect: step.expect } : {}),
       })),
     };
   }
@@ -340,18 +344,45 @@ export class RunManager {
       startedAt: new Date(stepStart).toISOString(),
     });
 
+    let outputText = "";
     const splitter = new ThinkSplitter((channel, text) => {
+      if (channel === "output") outputText += text;
       send({ type: "step.delta", runId, index, channel, text });
     });
-    const tokenTimes: number[] = [];
+    const tokenWindow: Array<{ at: number; tokens: number }> = [];
+    let windowHead = 0;
+    let windowTokens = 0;
+    let deltaCount = 0;
     let firstTokenAt: number | null = null;
+    let lastTokenAt: number | null = null;
     const samples: number[] = [];
     let finished = false;
 
+    const pruneWindow = (now: number, windowMs = 1000): number => {
+      while (windowHead < tokenWindow.length) {
+        const entry = tokenWindow[windowHead];
+        if (!entry || now - entry.at <= windowMs) break;
+        windowTokens -= entry.tokens;
+        windowHead += 1;
+      }
+      if (windowHead > 64 && windowHead * 2 >= tokenWindow.length) {
+        tokenWindow.splice(0, windowHead);
+        windowHead = 0;
+      }
+      return round2(windowTokens * (1000 / windowMs));
+    };
+
     const onDelta = (delta: StreamDelta): void => {
       const at = this.now();
-      tokenTimes.push(at);
+      const deltaTokens = Math.max(
+        1,
+        estimateTokens(`${delta.reasoning ?? ""}${delta.content ?? ""}`),
+      );
+      tokenWindow.push({ at, tokens: deltaTokens });
+      windowTokens += deltaTokens;
+      deltaCount += 1;
       if (firstTokenAt === null) firstTokenAt = at;
+      lastTokenAt = at;
       if (delta.reasoning) splitter.pushReasoning(delta.reasoning);
       if (delta.content) splitter.pushContent(delta.content);
     };
@@ -363,7 +394,7 @@ export class RunManager {
       return {
         ttftMs: firstTokenAt === null ? null : round1(firstTokenAt - stepStart),
         promptTps: null,
-        decodeTps: rollingTps(tokenTimes, at),
+        decodeTps: pruneWindow(at),
         promptMs: null,
         predictedMs: null,
         promptTokens: null,
@@ -415,7 +446,8 @@ export class RunManager {
     }
     if (!result) return { type: "error", code: "llama_error", message: "No completion was produced." };
 
-    const metrics = this.finalMetrics(result, tokenTimes, firstTokenAt, stepStart, splitter);
+    const metrics = this.finalMetrics(result, deltaCount, firstTokenAt, lastTokenAt, stepStart, splitter);
+    const validation = evaluateStepExpect(step.expect, outputText, result.finishReason);
     if (samples.length === 0 && metrics.decodeTps !== null) {
       samples.push(round2(metrics.decodeTps));
     }
@@ -430,6 +462,7 @@ export class RunManager {
       finishReason: result.finishReason,
       usage: result.usage,
       timings: result.timings,
+      ...(validation ? { validation } : {}),
     });
 
     const row = this.deps.db.insertRun({
@@ -462,6 +495,7 @@ export class RunManager {
         sparkline,
         rowId: row.id,
         finishReason: result.finishReason,
+        ...(validation ? { validation } : {}),
       },
     };
   }
@@ -475,8 +509,9 @@ export class RunManager {
 
   private finalMetrics(
     result: StreamResult,
-    tokenTimes: number[],
+    deltaCount: number,
     firstTokenAt: number | null,
+    lastTokenAt: number | null,
     stepStart: number,
     splitter: ThinkSplitter,
   ): StepMetrics {
@@ -496,15 +531,21 @@ export class RunManager {
       timings?.predictedPerSecond ??
       (predictedMs !== null && predictedMs > 0 && completionTokens !== null
         ? round2((completionTokens / predictedMs) * 1000)
-        : this.decodeFromTimestamps(tokenTimes));
+        : this.decodeFromSpan(deltaCount, firstTokenAt, lastTokenAt));
 
     let thinking = splitter.thinkingTokens;
     let output = splitter.outputTokens;
     if (completionTokens !== null && completionTokens > 0) {
       const counted = thinking + output;
-      if (counted === 0) output = completionTokens;
-      else if (counted < completionTokens) output += completionTokens - counted;
-      else if (counted > completionTokens) {
+      if (counted === 0) {
+        output = completionTokens;
+      } else if (thinking > 0 && output === 0) {
+        thinking = completionTokens;
+        output = 0;
+      } else if (output > 0 && thinking === 0) {
+        output = completionTokens;
+        thinking = 0;
+      } else if (counted !== completionTokens) {
         thinking = Math.round(completionTokens * (thinking / counted));
         output = Math.max(0, completionTokens - thinking);
       }
@@ -524,14 +565,15 @@ export class RunManager {
     };
   }
 
-  private decodeFromTimestamps(tokenTimes: number[]): number | null {
-    if (tokenTimes.length === 0) return null;
-    if (tokenTimes.length === 1) return 1;
-    const first = tokenTimes[0];
-    const last = tokenTimes[tokenTimes.length - 1];
-    if (first === undefined || last === undefined) return null;
-    const span = last - first;
+  private decodeFromSpan(
+    deltaCount: number,
+    firstTokenAt: number | null,
+    lastTokenAt: number | null,
+  ): number | null {
+    if (deltaCount === 0 || firstTokenAt === null || lastTokenAt === null) return null;
+    if (deltaCount === 1) return 1;
+    const span = lastTokenAt - firstTokenAt;
     if (span <= 0) return null;
-    return round2(((tokenTimes.length - 1) / span) * 1000);
+    return round2(((deltaCount - 1) / span) * 1000);
   }
 }

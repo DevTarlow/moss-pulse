@@ -202,7 +202,7 @@ suites/          JSON lab suites (core-lab-v1.json ships by default)
 scripts/         dev / demo / mock llama-server / e2e harness
 tests/           Vitest unit + integration tests
 e2e/             Playwright end-to-end and screenshot specs
-screenshots/     captured instrument screens, demo video, and an exported lab card
+screenshots/     captured instrument screens, demo videos (videos/<model>/ctx-<size>/), and an exported lab card
 ```
 
 The UI uses Inter for labels, Playfair Display for the Moss Pulse title and

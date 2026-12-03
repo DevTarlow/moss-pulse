@@ -105,12 +105,12 @@ Simulated data is labelled with `DEMO` chips. Demo state lives in
 ## Demo recordings
 
 1.0x captures against MiniCPM5-15B-A2.5B-Q4_K_M on `llama.cpp`. The MP4s are
-hosted on the [Releases page](https://github.com/DevTarlow/moss-pulse/releases/tag/demo-videos)
+hosted on the [Releases page](https://github.com/DevTarlow/moss-pulse/releases/tag/v0.1.0)
 rather than in the clone:
 
-- [Runtime demo · 262k context](https://github.com/DevTarlow/moss-pulse/releases/download/demo-videos/moss-pulse-demo-262k.mp4)
-- [Runtime demo · 32k context](https://github.com/DevTarlow/moss-pulse/releases/download/demo-videos/moss-pulse-demo-32k.mp4)
-- [Core Lab v1 suite run · 256k context](https://github.com/DevTarlow/moss-pulse/releases/download/demo-videos/moss-pulse-core-lab-256k.mp4)
+- [Runtime demo · 262k context](https://github.com/DevTarlow/moss-pulse/releases/download/v0.1.0/moss-pulse-demo-262k.mp4)
+- [Runtime demo · 32k context](https://github.com/DevTarlow/moss-pulse/releases/download/v0.1.0/moss-pulse-demo-32k.mp4)
+- [Core Lab v1 suite run · 256k context](https://github.com/DevTarlow/moss-pulse/releases/download/v0.1.0/moss-pulse-core-lab-256k.mp4)
 
 ## Production build
 

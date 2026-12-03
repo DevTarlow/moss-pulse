@@ -21,59 +21,105 @@ function pointsFor(values: number[], domain: number, maxValue: number): string {
     .join(" ");
 }
 
+function maxOf(values: number[]): number {
+  let max = 0;
+  for (let i = 0; i < values.length; i += 1) {
+    const v = values[i] ?? 0;
+    if (v > max) max = v;
+  }
+  return max;
+}
+
 export function PulseSparkline({ samples, baseline = [], running, height = 136 }: PulseSparklineProps) {
   const liveRef = useRef<SVGPolylineElement | null>(null);
   const areaRef = useRef<SVGPathElement | null>(null);
   const ghostRef = useRef<SVGPolylineElement | null>(null);
   const headRef = useRef<SVGCircleElement | null>(null);
 
-  const samplesRef = useRef(samples);
-  const baselineRef = useRef(baseline);
-  const runningRef = useRef(running);
-  const lastSampleAtRef = useRef(0);
   const summaryId = useId();
+  const lastSampleAtRef = useRef(0);
+  const reducedMotionRef = useRef(
+    typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
 
-  const summaryText = useMemo(() => {
-    if (samples.length === 0) return "No decode throughput samples captured yet.";
-    const latest = samples[samples.length - 1] ?? 0;
-    const peak = Math.max(...samples);
-    const baselineLatest = baseline.length > 0 ? baseline[baseline.length - 1] ?? null : null;
-    const basePart = baselineLatest !== null ? ` Pinned baseline ends at ${baselineLatest.toFixed(1)} tokens per second.` : "";
-    return `${samples.length} samples recorded; latest ${latest.toFixed(1)} tokens per second, peak ${peak.toFixed(1)} tokens per second.${basePart}`;
-  }, [samples, baseline]);
+  const seriesStats = useMemo(() => {
+    const plotted = samples.length === 1 ? [samples[0] ?? 0, samples[0] ?? 0] : samples;
+    const ghostPlotted = baseline.length === 1 ? [baseline[0] ?? 0, baseline[0] ?? 0] : baseline;
+    const ghostDuration =
+      baseline.length > 0 ? Math.max(SAMPLE_SECONDS, (baseline.length - 1) * SAMPLE_SECONDS) : 0;
+    const peakSample = maxOf(plotted);
+    const peakGhost = maxOf(ghostPlotted);
+    const maxValue = Math.max(10, peakSample, peakGhost) * 1.15;
 
-  samplesRef.current = samples;
-  baselineRef.current = baseline;
-  runningRef.current = running;
+    let summaryText = "No decode throughput samples captured yet.";
+    if (samples.length > 0) {
+      const latest = samples[samples.length - 1] ?? 0;
+      const baselineLatest = baseline.length > 0 ? baseline[baseline.length - 1] ?? null : null;
+      const basePart =
+        baselineLatest !== null
+          ? ` Pinned baseline ends at ${baselineLatest.toFixed(1)} tokens per second.`
+          : "";
+      summaryText = `${samples.length} samples recorded; latest ${latest.toFixed(1)} tokens per second, peak ${peakSample.toFixed(1)} tokens per second.${basePart}`;
+    }
+
+    return {
+      samples,
+      plotted,
+      baseline,
+      ghostPlotted,
+      ghostDuration,
+      maxValue,
+      running,
+      summaryText,
+    };
+  }, [samples, baseline, running]);
+
+  const statsRef = useRef(seriesStats);
+
+  useEffect(() => {
+    statsRef.current = seriesStats;
+  }, [seriesStats]);
 
   useEffect(() => {
     lastSampleAtRef.current = performance.now();
   }, [samples.length]);
 
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    reducedMotionRef.current = media.matches;
+    const onChange = (event: MediaQueryListEvent) => {
+      reducedMotionRef.current = event.matches;
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
   const draw = useCallback((): void => {
-    const reducedMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const values = samplesRef.current;
-    const ghost = baselineRef.current;
-    const isRunning = runningRef.current;
+    const {
+      samples: values,
+      plotted,
+      baseline: ghost,
+      ghostPlotted,
+      ghostDuration,
+      maxValue,
+      running: isRunning,
+    } = statsRef.current;
+
     const now = performance.now();
     const extrapolation =
-      isRunning && !reducedMotion && values.length > 0
+      isRunning && !reducedMotionRef.current && values.length > 0
         ? Math.min(SAMPLE_SECONDS, (now - lastSampleAtRef.current) / 1000)
         : 0;
 
-    const plotted = values.length === 1 ? [values[0] ?? 0, values[0] ?? 0] : values;
     const liveDuration =
       values.length > 0
         ? values.length === 1
           ? SAMPLE_SECONDS
           : (values.length - 1) * SAMPLE_SECONDS + extrapolation
         : 0;
-    const ghostDuration =
-      ghost.length > 0 ? Math.max(SAMPLE_SECONDS, (ghost.length - 1) * SAMPLE_SECONDS) : 0;
     const domain = Math.max(5, liveDuration, ghostDuration);
-    const maxValue = Math.max(10, ...plotted, ...ghost) * 1.15;
 
     const livePoints = pointsFor(plotted, domain, maxValue);
     const headTime = liveDuration;
@@ -92,7 +138,6 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
         : "",
     );
 
-    const ghostPlotted = ghost.length === 1 ? [ghost[0] ?? 0, ghost[0] ?? 0] : ghost;
     ghostRef.current?.setAttribute("points", ghost.length > 0 ? pointsFor(ghostPlotted, domain, maxValue) : "");
 
     if (headRef.current) {
@@ -103,26 +148,47 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
   }, []);
 
   useEffect(() => {
+    statsRef.current = seriesStats;
     draw();
-  }, [draw, samples, baseline, running]);
+  }, [draw, seriesStats]);
 
   useEffect(() => {
-    const reducedMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!running || reducedMotion) return;
+    if (!running || reducedMotionRef.current) return;
 
     let frame = 0;
     let active = true;
-    const loop = (): void => {
-      if (!active) return;
+
+    const tick = (): void => {
+      if (!active || document.hidden) {
+        frame = 0;
+        return;
+      }
       draw();
-      frame = window.requestAnimationFrame(loop);
+      frame = window.requestAnimationFrame(tick);
     };
-    frame = window.requestAnimationFrame(loop);
+
+    const onVisibilityChange = (): void => {
+      if (!active) return;
+      if (document.hidden) {
+        if (frame) {
+          window.cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else if (!frame) {
+        draw();
+        frame = window.requestAnimationFrame(tick);
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!document.hidden) {
+      frame = window.requestAnimationFrame(tick);
+    }
+
     return () => {
       active = false;
-      window.cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (frame) window.cancelAnimationFrame(frame);
     };
   }, [draw, running]);
 
@@ -184,7 +250,7 @@ export function PulseSparkline({ samples, baseline = [], running, height = 136 }
         />
       </svg>
       <p id={summaryId} className="visually-hidden">
-        {summaryText}
+        {seriesStats.summaryText}
       </p>
     </div>
   );

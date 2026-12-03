@@ -217,7 +217,7 @@ fetched from a CDN.
 ```bash
 npm run typecheck    # server (NodeNext), client (bundler), tests — all noEmit
 npm test             # 51 Vitest tests: parsers, splitter, expect, DB, settings, stream, runner, routes
-npm run test:e2e     # build + Playwright: 11 tests against a mock llama-server
+npm run test:e2e     # build + Playwright: 12 tests against a mock llama-server
 npm run test:e2e:live # Playwright live smoke test against http://127.0.0.1:4173 (or MOSS_PULSE_LIVE_URL)
 npm run verify       # typecheck + tests + build + Playwright
 ```
@@ -225,7 +225,7 @@ npm run verify       # typecheck + tests + build + Playwright
 The Playwright suite starts its own app (`:4175`) and mock `llama-server`
 (`:18080`), then verifies the ribbon, single-prompt thinking split, the 3-step
 suite, stop handling, Markdown clipboard + PNG download, baseline ghost overlay,
-history sorting, log tail, and an offline→online recovery. It also writes
+history sorting, log tail, offline→online recovery, and mobile/keyboard navigation. It also writes
 `screenshots/pulse-*.png` and `screenshots/lab-card.png`.
 
 The suite defaults to Playwright's **system Chrome** channel because a cached

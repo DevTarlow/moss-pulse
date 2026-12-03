@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LogSource, RunRequest, RunRow, StepMetrics } from "@shared/types";
+import type { HealthResponse, LogSource, RunRequest, RunRow, StepMetrics } from "@shared/types";
 import { BottomDrawer } from "./components/BottomDrawer";
 import { PulsePane } from "./components/PulsePane";
 import { RunnerPane } from "./components/RunnerPane";
@@ -11,16 +11,7 @@ import { useModelProps } from "./hooks/useModelProps";
 import { useRunStream } from "./hooks/useRunStream";
 import { useSettings } from "./hooks/useSettings";
 import { useSuites } from "./hooks/useSuites";
-import { useTelemetry } from "./hooks/useTelemetry";
-import { apiSend, errorMessage } from "./lib/api";
-import {
-  buildLabCardMarkdown,
-  copyText,
-  downloadLabCard,
-  labCardFromRunRow,
-  labCardFromSummary,
-  type LabCardData,
-} from "./lib/labCard";
+import { apiGet, apiSend, errorMessage } from "./lib/api";
 
 type DrawerTab = "logs" | "history";
 
@@ -45,8 +36,20 @@ function PulseApp() {
   const { suites, warnings } = useSuites();
   const baseUrl = settings?.baseUrl ?? null;
   const { props: modelProps, checking, refresh: refreshModelProps } = useModelProps(baseUrl);
-  const { frame: telemetry, status: telemetryStatus } = useTelemetry();
   const history = useHistory();
+  const [simulated, setSimulated] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiGet<HealthResponse>("/api/health")
+      .then((health) => {
+        if (active) setSimulated(health.simulated);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const notifyHistory = useCallback((): void => {
     void history.refresh();
@@ -134,19 +137,25 @@ function PulseApp() {
     setCompareEnabled((value) => !value);
   }, [history.baselineRun, toast]);
 
-  const exportData: LabCardData | null = run.state.summary
-    ? labCardFromSummary(run.state.summary)
-    : history.runs[0]
-      ? labCardFromRunRow(history.runs[0])
-      : null;
+  const summary = run.state.summary;
+  const latestRow = history.runs[0] ?? null;
+  const hasExportData = Boolean(summary || latestRow);
 
   const handleExport = useCallback(async (): Promise<void> => {
-    if (!exportData) {
+    if (!summary && !latestRow) {
       toast("Run the bench before exporting a lab card.", "error");
       return;
     }
     setExporting(true);
     try {
+      const {
+        buildLabCardMarkdown,
+        copyText,
+        downloadLabCard,
+        labCardFromRunRow,
+        labCardFromSummary,
+      } = await import("./lib/labCard");
+      const exportData = summary ? labCardFromSummary(summary) : labCardFromRunRow(latestRow!);
       const markdown = buildLabCardMarkdown(exportData);
       await copyText(markdown);
       const fileName = await downloadLabCard(exportData);
@@ -156,12 +165,13 @@ function PulseApp() {
     } finally {
       setExporting(false);
     }
-  }, [exportData, toast]);
+  }, [summary, latestRow, toast]);
 
   const handleCopy = useCallback(
     async (text: string): Promise<void> => {
       if (!text) return;
       try {
+        const { copyText } = await import("./lib/labCard");
         await copyText(text);
         toast("Output copied.", "success");
       } catch (error) {
@@ -220,7 +230,7 @@ function PulseApp() {
         onSaveBaseUrl={handleSaveBaseUrl}
         onRefresh={refreshModelProps}
       />
-      <TopRibbon telemetry={telemetry} telemetryStatus={telemetryStatus} modelProps={modelProps} />
+      <TopRibbon modelProps={modelProps} />
 
       <main
         id="main-content"
@@ -237,7 +247,7 @@ function PulseApp() {
           baselineExists={Boolean(history.baselineRun)}
           onToggleCompare={handleToggleCompare}
           onExport={() => void handleExport()}
-          exportEnabled={Boolean(exportData)}
+          exportEnabled={hasExportData}
           exporting={exporting}
           onCopy={(text) => void handleCopy(text)}
         />
@@ -266,7 +276,7 @@ function PulseApp() {
         history={history}
         onPin={(runId) => void handlePin(runId)}
         onUnpin={() => void handleUnpin()}
-        simulated={telemetry?.simulated ?? false}
+        simulated={simulated}
       />
     </div>
   );

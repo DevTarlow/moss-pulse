@@ -178,3 +178,24 @@ test("handles an offline llama-server and recovers", async ({ page }) => {
   await expect(page.getByText("Online", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("moss-demo-7b", { exact: true }).first()).toBeVisible();
 });
+
+test("supports keyboard tab navigation and mobile viewport without overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+
+  await expect(page.getByLabel("llama-server URL")).toBeVisible();
+  const hasHorizontalOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth,
+  );
+  expect(hasHorizontalOverflow).toBe(false);
+
+  const logsTab = page.getByRole("tab", { name: /Server logs/ });
+  const historyTab = page.getByRole("tab", { name: /Run history/ });
+  await logsTab.click();
+  await expect(logsTab).toHaveAttribute("aria-selected", "true");
+  await logsTab.press("ArrowRight");
+  await expect(historyTab).toHaveAttribute("aria-selected", "true");
+  await expect(historyTab).toBeFocused();
+  await historyTab.press("ArrowLeft");
+  await expect(logsTab).toHaveAttribute("aria-selected", "true");
+});

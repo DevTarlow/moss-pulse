@@ -152,7 +152,7 @@ function LogsTab({
           </div>
         ) : (
           logs.lines.map((line, index) => (
-            <div key={`${line.ts}-${index}`} className="whitespace-pre-wrap break-words">
+            <div key={`${line.ts}-${index}`} className="deferred-log-line whitespace-pre-wrap break-words">
               {line.line}
             </div>
           ))
@@ -292,7 +292,7 @@ function HistoryTab({
                 return (
                   <tr
                     key={run.id}
-                    className={`border-b border-line-soft transition-colors hover:bg-surface-2/70 ${
+                    className={`deferred-row border-b border-line-soft transition-colors hover:bg-surface-2/70 ${
                       pinned ? "bg-moss-soft/50 shadow-[inset_2px_0_0_var(--color-moss)]" : ""
                     }`}
                   >

@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useDeferredValue, useMemo } from "react";
 
 interface Block {
   type: "text" | "code";
@@ -42,7 +42,8 @@ export function splitFencedBlocks(text: string): Block[] {
 }
 
 export const RichText = memo(function RichText({ text }: { text: string }) {
-  const blocks = useMemo(() => splitFencedBlocks(text), [text]);
+  const deferredText = useDeferredValue(text);
+  const blocks = useMemo(() => splitFencedBlocks(deferredText), [deferredText]);
   return (
     <div className="space-y-3">
       {blocks.map((block, index) =>

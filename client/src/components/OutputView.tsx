@@ -112,7 +112,10 @@ export function OutputView({
   const baseTabId = useId();
   const selected = steps.find((step) => step.index === selectedIndex) ?? steps[0] ?? null;
   const contentLength = selected ? selected.output.length + selected.thinking.length : 0;
-  const prettyJson = useMemo(() => (selected?.output ? asPrettyJson(selected.output) : null), [selected?.output]);
+  const prettyJson = useMemo(
+    () => (!running && selected?.output ? asPrettyJson(selected.output) : null),
+    [running, selected?.output],
+  );
 
   useEffect(() => {
     pinnedRef.current = true;

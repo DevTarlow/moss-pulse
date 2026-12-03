@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { ModelProps, TelemetryFrame } from "@shared/types";
-import type { TelemetryStatus } from "../hooks/useTelemetry";
+import { useTelemetry, type TelemetryStatus } from "../hooks/useTelemetry";
 import { formatNumber, percent } from "../lib/format";
 import { RefreshIcon, SprigMark } from "./Icons";
 import { IconButton, Meter, StatusDot } from "./ui";
@@ -271,14 +271,11 @@ function SystemZone({ frame }: { frame: TelemetryFrame | null }) {
 }
 
 export function TopRibbon({
-  telemetry,
-  telemetryStatus,
   modelProps,
 }: {
-  telemetry: TelemetryFrame | null;
-  telemetryStatus: TelemetryStatus;
   modelProps: ModelProps | null;
 }) {
+  const { frame: telemetry, status: telemetryStatus } = useTelemetry();
   return (
     <section aria-label="Hardware and model status" className="grid border-b border-line bg-canvas/80 lg:grid-cols-[1.05fr_1.6fr_1fr]">
       <div className="min-w-0 lg:border-r lg:border-line">

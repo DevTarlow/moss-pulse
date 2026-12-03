@@ -1,4 +1,4 @@
-import { useCallback, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import type {
   DeltaChannel,
   ModelInfo,
@@ -219,7 +219,9 @@ export function useRunStream(options: UseRunStreamOptions = {}) {
   const abortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | null>(null);
   const optionsRef = useRef(options);
-  optionsRef.current = options;
+  useEffect(() => {
+    optionsRef.current = options;
+  }, [options]);
 
   const deltaBuffer = useRef<Array<{ index: number; channel: DeltaChannel; text: string }>>([]);
   const flushTimer = useRef<number | null>(null);

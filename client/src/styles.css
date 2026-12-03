@@ -216,6 +216,16 @@
       }
     }
   }
+
+  .deferred-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 34px;
+  }
+
+  .deferred-log-line {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 22px;
+  }
 }
 
 @layer utilities {

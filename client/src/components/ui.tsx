@@ -6,24 +6,26 @@ type ButtonSize = "sm" | "md";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: "border border-moss bg-moss text-[#fdfbf7] hover:bg-moss-deep",
-  secondary: "border border-line bg-surface text-ink hover:bg-surface-2",
+  secondary: "border border-border-control bg-surface text-ink hover:bg-surface-2",
   ghost: "border border-transparent text-ink-muted hover:bg-surface-2 hover:text-ink",
-  active: "border border-moss/40 bg-moss-soft text-moss hover:bg-moss-soft",
+  active: "border border-moss/60 bg-moss-soft text-moss hover:bg-moss-soft",
 };
 
 const SIZES: Record<ButtonSize, string> = {
-  sm: "h-7 gap-1.5 rounded-[6px] px-2 text-[11px]",
-  md: "h-9 gap-2 rounded-[7px] px-3.5 text-[12px]",
+  sm: "min-h-7 gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px]",
+  md: "min-h-9 gap-2 rounded-[7px] px-3.5 py-1.5 text-[12px]",
 };
 
 export function Button({
   variant = "secondary",
   size = "md",
   className = "",
+  type = "button",
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant; size?: ButtonSize }) {
   return (
     <button
+      type={type}
       className={`inline-flex items-center justify-center font-medium transition-colors disabled:pointer-events-none disabled:opacity-40 ${VARIANTS[variant]} ${SIZES[size]} ${className}`}
       {...props}
     />
@@ -40,7 +42,7 @@ export function IconButton({
       type="button"
       aria-label={label}
       title={label}
-      className={`inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:pointer-events-none disabled:opacity-40 ${className}`}
+      className={`inline-flex min-h-7 min-w-7 items-center justify-center rounded-[6px] text-ink-muted transition-colors hover:bg-surface-2 hover:text-ink disabled:pointer-events-none disabled:opacity-40 ${className}`}
       {...props}
     />
   );

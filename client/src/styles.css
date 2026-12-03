@@ -8,13 +8,14 @@
   --color-line: #e2e0d8;
   --color-line-soft: #eceae3;
   --color-line-strong: #cfccc2;
+  --color-border-control: #8e8b82;
   --color-ink: #181a18;
-  --color-ink-muted: #5c615b;
-  --color-ink-faint: #8b8f88;
+  --color-ink-muted: #4b504a;
+  --color-ink-faint: #656962;
   --color-moss: #3b6e52;
   --color-moss-deep: #2f5942;
   --color-moss-soft: #e7efe9;
-  --color-ember: #c05746;
+  --color-ember: #a64131;
   --color-ember-soft: #f7e9e5;
 
   --font-sans: "Inter Variable", "Inter", system-ui, -apple-system, sans-serif;
@@ -23,8 +24,37 @@
 }
 
 @layer base {
+  :root {
+    color-scheme: light;
+    --scrollbar-thumb: #8d8a81;
+    --scrollbar-track: var(--color-canvas);
+  }
+
   * {
     box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  @supports not (scrollbar-color: auto) {
+    * {
+      scrollbar-width: auto;
+    }
+
+    ::-webkit-scrollbar {
+      width: 10px;
+      height: 10px;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--scrollbar-thumb);
+      border: 3px solid var(--scrollbar-track);
+      border-radius: 999px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
   }
 
   html,
@@ -64,27 +94,53 @@
   }
 
   :focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--color-moss) 70%, transparent);
+    outline: 2px solid color-mix(in srgb, var(--color-moss) 85%, transparent);
     outline-offset: 2px;
   }
 
-  ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
   }
 
-  ::-webkit-scrollbar-thumb {
-    background: #d8d5cb;
-    border: 3px solid var(--color-canvas);
-    border-radius: 999px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
+  @media (pointer: coarse) {
+    button,
+    input,
+    select {
+      min-block-size: 2rem;
+    }
   }
 }
 
 @layer components {
+  .visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+  }
+
+  .skip-link:focus-visible {
+    position: fixed;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 60;
+    border-radius: 6px;
+    border: 1px solid var(--color-moss);
+    background: var(--color-canvas);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-ink);
+  }
+
   .eyebrow {
     font-family: var(--font-mono);
     font-size: 10px;

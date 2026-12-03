@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RunRequest, Suite, SuiteStep } from "@shared/types";
 import type { RunStreamState } from "../hooks/useRunStream";
 import { clamp } from "../lib/format";
@@ -76,8 +76,13 @@ function SuiteStepRow({ step, index }: { step: SuiteStep; index: number }) {
         />
       </button>
       {open ? (
-        <pre className="mt-2 max-h-[150px] overflow-y-auto whitespace-pre-wrap rounded-[6px] border border-line-soft bg-surface-2 px-2.5 py-2 font-mono text-[10.5px] leading-[1.6] text-ink-muted">
-          {step.prompt}
+        <pre
+          tabIndex={0}
+          role="region"
+          aria-label={`Prompt for ${step.label}`}
+          className="mt-2 max-h-[150px] overflow-y-auto whitespace-pre-wrap rounded-[6px] border border-line-soft bg-surface-2 px-2.5 py-2 font-mono text-[10.5px] leading-[1.6] text-ink-muted"
+        >
+          <code>{step.prompt}</code>
         </pre>
       ) : null}
     </div>
@@ -109,6 +114,12 @@ export function RunnerPane({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const followRef = useRef(true);
   const lastRunIdRef = useRef<string | null>(null);
+  const systemPromptId = useId();
+  const promptId = useId();
+  const tempId = useId();
+  const maxTokensId = useId();
+  const suiteSelectId = useId();
+  const suiteMaxTokensId = useId();
 
   useEffect(() => {
     if (!suiteId && suites.length > 0) setSuiteId(suites[0]?.id ?? "");
@@ -161,7 +172,9 @@ export function RunnerPane({
       if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         submit();
-      } else if (event.key === "Escape" && isRunning) {
+      } else if (event.key === "Escape" && isRunning && !event.defaultPrevented) {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest('input, select, dialog[open], [popover]:popover-open')) return;
         event.preventDefault();
         onStop();
       }
@@ -195,12 +208,15 @@ export function RunnerPane({
         {mode === "single" ? (
           <div className="card overflow-hidden">
             <div className="flex items-center justify-between border-b border-line-soft px-3.5 py-1.5">
-              <span className="eyebrow">Prompt</span>
+              <h2 className="eyebrow">
+                <label htmlFor={promptId}>Prompt</label>
+              </h2>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => setShowSystem((value) => !value)}
-                  className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint transition-colors hover:text-ink"
+                  aria-expanded={showSystem}
+                  className="inline-flex min-h-6 items-center font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint transition-colors hover:text-ink"
                 >
                   system {showSystem ? "−" : "+"}
                 </button>
@@ -210,16 +226,23 @@ export function RunnerPane({
               </div>
             </div>
             {showSystem ? (
-              <textarea
-                value={systemPrompt}
-                onChange={(event) => setSystemPrompt(event.target.value)}
-                placeholder="Optional system prompt"
-                spellCheck={false}
-                rows={2}
-                className="block w-full resize-none border-b border-line-soft bg-surface-2/60 px-3.5 py-2 font-mono text-[11px] leading-5 text-ink outline-none placeholder:text-ink-faint"
-              />
+              <>
+                <label htmlFor={systemPromptId} className="visually-hidden">
+                  System prompt
+                </label>
+                <textarea
+                  id={systemPromptId}
+                  value={systemPrompt}
+                  onChange={(event) => setSystemPrompt(event.target.value)}
+                  placeholder="Optional system prompt"
+                  spellCheck={false}
+                  rows={2}
+                  className="block w-full resize-none border-b border-line-soft bg-surface-2/60 px-3.5 py-2 font-mono text-[11px] leading-5 text-ink outline-none placeholder:text-ink-faint"
+                />
+              </>
             ) : null}
             <textarea
+              id={promptId}
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
               placeholder="Ask the local model something precise…"
@@ -229,30 +252,36 @@ export function RunnerPane({
             />
             <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
               <div className="flex items-center gap-4">
-                <label className="flex items-center gap-1.5">
-                  <span className="eyebrow text-[9px]">Temp</span>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor={tempId} className="eyebrow text-[9px]">
+                    Temp
+                  </label>
                   <input
+                    id={tempId}
                     type="number"
                     min={0}
                     max={2}
                     step={0.1}
                     value={temperatureDraft}
                     onChange={(event) => setTemperatureDraft(event.target.value)}
-                    className="h-6 w-12 rounded-[4px] border border-line bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-moss/50"
+                    className="min-h-7 w-14 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-moss"
                   />
-                </label>
-                <label className="flex items-center gap-1.5">
-                  <span className="eyebrow text-[9px]">Max tokens</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor={maxTokensId} className="eyebrow text-[9px]">
+                    Max tokens
+                  </label>
                   <input
+                    id={maxTokensId}
                     type="number"
                     min={1}
                     max={32768}
                     step={64}
                     value={maxTokensDraft}
                     onChange={(event) => setMaxTokensDraft(event.target.value)}
-                    className="h-6 w-16 rounded-[4px] border border-line bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-moss/50"
+                    className="min-h-7 w-18 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none focus:border-moss"
                   />
-                </label>
+                </div>
               </div>
               <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">⌘↵ run</span>
             </div>
@@ -261,24 +290,30 @@ export function RunnerPane({
           <div className="card overflow-hidden">
             <div className="flex items-center justify-between gap-3 border-b border-line-soft px-3.5 py-2">
               <div className="min-w-0">
-                <span className="eyebrow">Lab suite</span>
+                <h2 className="eyebrow">Lab suite</h2>
                 <div className="mt-0.5 truncate font-mono text-[12px] text-ink">
                   {activeSuite ? activeSuite.name : "No suite found"}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {suites.length > 1 ? (
-                  <select
-                    value={suiteId}
-                    onChange={(event) => setSuiteId(event.target.value)}
-                    className="h-6 rounded-[4px] border border-line bg-surface px-1.5 font-mono text-[10px] text-ink outline-none"
-                  >
-                    {suites.map((suite) => (
-                      <option key={suite.id} value={suite.id}>
-                        {suite.name}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <label htmlFor={suiteSelectId} className="visually-hidden">
+                      Select lab suite
+                    </label>
+                    <select
+                      id={suiteSelectId}
+                      value={suiteId}
+                      onChange={(event) => setSuiteId(event.target.value)}
+                      className="min-h-7 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10px] text-ink outline-none focus:border-moss"
+                    >
+                      {suites.map((suite) => (
+                        <option key={suite.id} value={suite.id}>
+                          {suite.name}
+                        </option>
+                      ))}
+                    </select>
+                  </>
                 ) : null}
                 <span className="chip">{activeSuite?.steps.length ?? 0} steps</span>
               </div>
@@ -300,9 +335,13 @@ export function RunnerPane({
               </div>
             ) : null}
             <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
-              <label className="flex items-center gap-1.5">
-                <span className="eyebrow text-[9px]">Max tokens</span>
+              <div className="flex items-center gap-1.5">
+                <label htmlFor={suiteMaxTokensId} className="eyebrow text-[9px]">
+                  <span aria-hidden="true">Max tokens</span>
+                  <span className="visually-hidden">Suite max tokens override</span>
+                </label>
                 <input
+                  id={suiteMaxTokensId}
                   type="number"
                   min={1}
                   max={32768}
@@ -310,10 +349,9 @@ export function RunnerPane({
                   placeholder="suite"
                   value={suiteMaxTokensDraft}
                   onChange={(event) => setSuiteMaxTokensDraft(event.target.value)}
-                  aria-label="Suite max tokens override"
-                  className="h-6 w-16 rounded-[4px] border border-line bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none placeholder:text-ink-faint focus:border-moss/50"
+                  className="min-h-7 w-18 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[10.5px] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
                 />
-              </label>
+              </div>
               <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">⌘↵ run</span>
             </div>
           </div>

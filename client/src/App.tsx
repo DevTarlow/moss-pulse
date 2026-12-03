@@ -210,6 +210,9 @@ function PulseApp() {
 
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-canvas text-ink">
+      <a href="#main-content" className="skip-link visually-hidden">
+        Skip to main content
+      </a>
       <Header
         baseUrl={baseUrl ?? ""}
         modelProps={modelProps}
@@ -219,7 +222,11 @@ function PulseApp() {
       />
       <TopRibbon telemetry={telemetry} telemetryStatus={telemetryStatus} modelProps={modelProps} />
 
-      <main className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:overflow-hidden">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto outline-none lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:overflow-hidden"
+      >
         <RunnerPane
           suites={suites}
           run={run.state}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ModelProps, TelemetryFrame } from "@shared/types";
 import type { TelemetryStatus } from "../hooks/useTelemetry";
 import { formatNumber, percent } from "../lib/format";
@@ -43,6 +43,7 @@ function ConnectionPill({
 export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh }: HeaderProps) {
   const [draft, setDraft] = useState(baseUrl);
   const [saving, setSaving] = useState(false);
+  const urlInputId = useId();
 
   useEffect(() => {
     setDraft(baseUrl);
@@ -76,9 +77,12 @@ export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh
       </div>
 
       <div className="flex min-w-0 items-center gap-2">
-        <label className="hidden items-center gap-2 md:flex">
-          <span className="eyebrow whitespace-nowrap text-[9px]">llama-server</span>
+        <div className="hidden items-center gap-2 md:flex">
+          <label htmlFor={urlInputId} className="eyebrow whitespace-nowrap text-[9px]">
+            llama-server<span className="visually-hidden"> URL</span>
+          </label>
           <input
+            id={urlInputId}
             type="url"
             spellCheck={false}
             value={draft}
@@ -86,19 +90,21 @@ export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh
             onBlur={() => void commit()}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 void commit();
               }
               if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
                 setDraft(baseUrl);
                 event.currentTarget.blur();
               }
             }}
-            aria-label="llama-server URL"
-            className="h-8 w-[220px] rounded-[7px] border border-line bg-surface px-2.5 font-mono text-[11px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-moss/50"
+            className="min-h-8 w-[220px] rounded-[7px] border border-border-control bg-surface px-2.5 font-mono text-[11px] text-ink outline-none transition-colors placeholder:text-ink-faint focus:border-moss"
             placeholder="http://127.0.0.1:8080"
           />
-        </label>
+        </div>
         <ConnectionPill status={modelProps?.status ?? "unknown"} checking={checking || saving} />
         <IconButton label="Re-check llama-server" onClick={onRefresh} disabled={checking}>
           <RefreshIcon className={checking ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"} />
@@ -113,7 +119,7 @@ function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
   return (
     <div className="flex min-w-0 flex-col justify-center gap-1.5 px-5 py-3.5 sm:px-6">
       <div className="flex items-center gap-2">
-        <span className="eyebrow">Model</span>
+        <h2 className="eyebrow">Model</h2>
         {modelProps?.status === "degraded" ? (
           <span className="chip border-ember/30 text-ember">partial props</span>
         ) : null}
@@ -166,7 +172,7 @@ function GpuZone({ frame, status }: { frame: TelemetryFrame | null; status: Tele
     <div className="flex min-w-0 flex-col justify-center gap-2 px-5 py-3.5 sm:px-6">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <span className="eyebrow">GPU</span>
+          <h2 className="eyebrow">GPU</h2>
           {frame?.simulated ? <span className="chip border-ember/30 text-ember">demo</span> : null}
         </div>
         <span className="truncate font-mono text-[9.5px] text-ink-faint" title={gpu?.name ?? ""}>
@@ -233,7 +239,7 @@ function SystemZone({ frame }: { frame: TelemetryFrame | null }) {
   return (
     <div className="flex min-w-0 flex-col justify-center gap-2 px-5 py-3.5 sm:px-6">
       <div className="flex items-center justify-between gap-3">
-        <span className="eyebrow">System</span>
+        <h2 className="eyebrow">System</h2>
         <span className="font-mono text-[9.5px] text-ink-faint">
           {system ? `${system.cpuCount} threads` : "waiting"}
         </span>
@@ -272,7 +278,7 @@ export function TopRibbon({
   modelProps: ModelProps | null;
 }) {
   return (
-    <section className="grid border-b border-line bg-canvas/80 lg:grid-cols-[1.05fr_1.6fr_1fr]">
+    <section aria-label="Hardware and model status" className="grid border-b border-line bg-canvas/80 lg:grid-cols-[1.05fr_1.6fr_1fr]">
       <div className="min-w-0 lg:border-r lg:border-line">
         <ModelZone modelProps={modelProps} />
       </div>

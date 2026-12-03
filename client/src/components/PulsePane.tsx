@@ -74,7 +74,7 @@ export function PulsePane({
       <div className="flex shrink-0 items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <StatusDot tone={running ? "moss" : "line"} pulse={running} />
-          <span className="eyebrow">Live throughput</span>
+          <h2 className="eyebrow">Live throughput</h2>
         </div>
         <span className="truncate font-mono text-[9px] uppercase tracking-[0.12em] text-ink-faint">
           {stepLabel ?? "no run yet"}
@@ -107,7 +107,7 @@ export function PulsePane({
 
       <div className="card flex max-h-[280px] min-h-[190px] flex-1 flex-col px-4 pb-3 pt-3.5">
         <div className="flex shrink-0 items-center justify-between gap-2">
-          <span className="eyebrow">Pulse</span>
+          <h3 className="eyebrow">Pulse</h3>
           <div className="flex items-center gap-3 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">
             <span className="flex items-center gap-1.5">
               <span className="inline-block h-[2px] w-4 rounded-full bg-moss" /> live
@@ -141,7 +141,7 @@ export function PulsePane({
 
       <div className="card shrink-0 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="eyebrow text-[9px]">Peak envelope</span>
+          <h2 className="eyebrow text-[9px]">Peak envelope</h2>
           <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">
             {peaks ? "run maxima" : "no samples"}
           </span>

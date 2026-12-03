@@ -78,6 +78,9 @@ function ThinkingCard({ step, live }: { step: RunStepView; live: boolean }) {
       {open ? (
         <pre
           ref={preRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Model thinking trace"
           onScroll={() => {
             const element = preRef.current;
             if (!element) return;
@@ -85,7 +88,7 @@ function ThinkingCard({ step, live }: { step: RunStepView; live: boolean }) {
           }}
           className="max-h-[220px] overflow-y-auto whitespace-pre-wrap border-t border-line-soft px-3 py-2.5 font-mono text-[11px] leading-[1.65] text-ink-muted"
         >
-          {step.thinking}
+          <code>{step.thinking}</code>
         </pre>
       ) : null}
     </div>
@@ -124,7 +127,7 @@ export function OutputView({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[10px] border border-line bg-surface">
       <div className="flex items-center justify-between gap-3 border-b border-line-soft px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="eyebrow shrink-0">Output</span>
+          <h2 className="eyebrow shrink-0">Output</h2>
           {steps.length > 1 ? (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
               {steps.map((step) => (
@@ -133,7 +136,7 @@ export function OutputView({
                   type="button"
                   onClick={() => onSelect(step.index)}
                   title={step.label}
-                  className={`inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[5px] px-1.5 font-mono text-[9px] uppercase tracking-[0.06em] transition-colors ${
+                  className={`inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-[5px] px-2 font-mono text-[9px] uppercase tracking-[0.06em] transition-colors ${
                     step.index === selectedIndex ? "bg-moss-soft text-moss" : "text-ink-faint hover:text-ink"
                   }`}
                 >
@@ -172,7 +175,7 @@ export function OutputView({
             label="Copy output"
             onClick={() => onCopy(copyText)}
             disabled={!copyText}
-            className="h-6 w-6"
+            className="min-h-7 min-w-7"
           >
             <CopyIcon className="h-3 w-3" />
           </IconButton>
@@ -209,8 +212,13 @@ export function OutputView({
             <ThinkingCard key={`${runId ?? "idle"}-${selected.index}`} step={selected} live={running} />
             {selected.output.trim() ? (
               prettyJson ? (
-                <pre className="overflow-x-auto rounded-[6px] border border-line bg-surface-2 px-3 py-2.5 font-mono text-[11px] leading-[1.7] text-ink">
-                  {prettyJson}
+                <pre
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Formatted JSON output"
+                  className="overflow-x-auto rounded-[6px] border border-line bg-surface-2 px-3 py-2.5 font-mono text-[11px] leading-[1.7] text-ink"
+                >
+                  <code>{prettyJson}</code>
                 </pre>
               ) : (
                 <RichText text={selected.output} />

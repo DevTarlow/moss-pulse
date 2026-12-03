@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { LogSource, RunHistorySort, RunRow } from "@shared/types";
 import type { useHistory } from "../hooks/useHistory";
 import type { useLogs } from "../hooks/useLogs";
@@ -36,6 +36,9 @@ function LogsTab({
   const [filePath, setFilePath] = useState(logSource?.filePath ?? "");
   const [follow, setFollow] = useState(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const kindId = useId();
+  const unitId = useId();
+  const filePathId = useId();
 
   useEffect(() => {
     setKind(logSource?.kind ?? "journal");
@@ -55,6 +58,7 @@ function LogsTab({
 
   return (
     <div className="flex h-full flex-col">
+      <h2 className="visually-hidden">Server logs</h2>
       <div className="flex flex-wrap items-center gap-2 border-b border-line-soft px-4 py-1.5">
         <div className="flex items-center gap-2">
           <StatusDot tone={tone} pulse={status === "connecting"} />
@@ -70,33 +74,46 @@ function LogsTab({
         ) : null}
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <label htmlFor={kindId} className="visually-hidden">
+            Log source kind
+          </label>
           <select
+            id={kindId}
             value={kind}
             onChange={(event) => setKind(event.target.value as LogSource["kind"])}
-            aria-label="Log source kind"
-            className="h-7 rounded-[5px] border border-line bg-surface px-1.5 font-mono text-[10px] text-ink outline-none focus:border-moss/50"
+            className="min-h-7 rounded-[5px] border border-border-control bg-surface px-1.5 font-mono text-[10px] text-ink outline-none focus:border-moss"
           >
             <option value="journal">journal</option>
             <option value="file">file</option>
           </select>
           {kind === "journal" ? (
-            <input
-              value={unit}
-              onChange={(event) => setUnit(event.target.value)}
-              aria-label="systemd unit"
-              spellCheck={false}
-              className="h-7 w-[150px] rounded-[5px] border border-line bg-surface px-2 font-mono text-[10px] text-ink outline-none focus:border-moss/50"
-              placeholder="llama-server"
-            />
+            <>
+              <label htmlFor={unitId} className="visually-hidden">
+                systemd unit
+              </label>
+              <input
+                id={unitId}
+                value={unit}
+                onChange={(event) => setUnit(event.target.value)}
+                spellCheck={false}
+                className="min-h-7 w-[150px] rounded-[5px] border border-border-control bg-surface px-2 font-mono text-[10px] text-ink outline-none focus:border-moss"
+                placeholder="llama-server"
+              />
+            </>
           ) : (
-            <input
-              value={filePath}
-              onChange={(event) => setFilePath(event.target.value)}
-              aria-label="log file path"
-              spellCheck={false}
-              className="h-7 w-[230px] rounded-[5px] border border-line bg-surface px-2 font-mono text-[10px] text-ink outline-none focus:border-moss/50"
-              placeholder="/var/log/llama-server.log"
-            />
+            <>
+              <label htmlFor={filePathId} className="visually-hidden">
+                log file path
+              </label>
+              <input
+                id={filePathId}
+                value={filePath}
+                onChange={(event) => setFilePath(event.target.value)}
+                spellCheck={false}
+                className="min-h-7 w-[230px] rounded-[5px] border border-border-control bg-surface px-2 font-mono text-[10px] text-ink outline-none focus:border-moss"
+                placeholder="/var/log/llama-server.log"
+              />
+            </>
           )}
           <Button
             size="sm"
@@ -170,7 +187,7 @@ function SortHeader({
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.1em] transition-colors hover:text-ink ${
+        className={`inline-flex min-h-6 items-center gap-1 px-1 py-1 font-mono text-[9px] uppercase tracking-[0.1em] transition-colors hover:text-ink ${
           active ? "text-ink" : "text-ink-faint"
         }`}
       >
@@ -200,7 +217,7 @@ function HistoryTab({
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-1.5">
         <div className="flex items-center gap-2">
-          <span className="eyebrow">Lab notebook</span>
+          <h2 className="eyebrow">Lab notebook</h2>
           <span className="font-mono text-[9px] text-ink-faint">
             {history.runs.length} {history.runs.length === 1 ? "run" : "runs"}
           </span>
@@ -224,11 +241,12 @@ function HistoryTab({
 
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-left">
+          <caption className="visually-hidden">Saved benchmark runs</caption>
           <thead className="sticky top-0 z-10 bg-surface">
             <tr className="border-b border-line [&>th]:py-1.5">
               <SortHeader label="When" sortKey="created_at" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} />
-              <th className="px-2 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">Model</th>
-              <th className="px-2 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">Run</th>
+              <th scope="col" className="px-2 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">Model</th>
+              <th scope="col" className="px-2 font-mono text-[9px] uppercase tracking-[0.1em] text-ink-faint">Run</th>
               <SortHeader label="TG tok/s" sortKey="decode_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="PP tok/s" sortKey="prompt_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="TTFT s" sortKey="ttft_ms" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
@@ -291,7 +309,7 @@ function HistoryTab({
                       <IconButton
                         label={pinned ? "Unpin baseline" : "Pin run as baseline"}
                         onClick={() => (pinned ? onUnpin() : onPin(run.id))}
-                        className={`h-6 w-6 ${pinned ? "text-moss" : ""}`}
+                        className={`min-h-7 min-w-7 ${pinned ? "text-moss" : ""}`}
                       >
                         <PinIcon className={`h-3 w-3 ${pinned ? "fill-moss/20" : ""}`} />
                       </IconButton>

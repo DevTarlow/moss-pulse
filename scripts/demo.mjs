@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
+import { createSupervisor } from "./supervisor.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const bin = (name) => path.join(root, "node_modules", ".bin", name);
@@ -27,32 +27,7 @@ async function chooseMockPort() {
   throw new Error("No free loopback port for the mock llama-server (tried 8080 and 18080–18083).");
 }
 
-const children = [];
-let shuttingDown = false;
-
-function shutdown(code) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  for (const child of children) {
-    if (!child.killed) child.kill("SIGTERM");
-  }
-  setTimeout(() => process.exit(code), 350).unref();
-}
-
-function start(label, command, args, env = {}) {
-  const child = spawn(command, args, {
-    cwd: root,
-    env: { ...process.env, ...env },
-    stdio: "inherit",
-  });
-  children.push(child);
-  child.on("exit", (code, signal) => {
-    if (shuttingDown) return;
-    console.error(`[demo] ${label} exited (${code ?? signal}).`);
-    shutdown(code ?? 1);
-  });
-  return child;
-}
+const demo = createSupervisor({ name: "demo", cwd: root });
 
 async function waitFor(url, label, timeoutMs = 20_000) {
   const startedAt = Date.now();
@@ -70,26 +45,18 @@ async function waitFor(url, label, timeoutMs = 20_000) {
   }
 }
 
-process.on("SIGINT", () => shutdown(0));
-process.on("SIGTERM", () => shutdown(0));
-process.on("exit", () => {
-  for (const child of children) {
-    if (!child.killed) child.kill("SIGTERM");
-  }
-});
-
 try {
   const mockPortNumber = await chooseMockPort();
   const mockPort = String(mockPortNumber);
   fs.mkdirSync(demoDataDir, { recursive: true });
   fs.rmSync(path.join(demoDataDir, "settings.json"), { force: true });
 
-  start("mock-llama", process.execPath, [path.join(root, "scripts", "mock-llama-server.mjs")], {
+  demo.start("mock-llama", process.execPath, [path.join(root, "scripts", "mock-llama-server.mjs")], {
     MOCK_LLAMA_PORT: mockPort,
   });
   await waitFor(`http://127.0.0.1:${mockPort}/props`, "mock llama-server");
 
-  start("api", bin("tsx"), ["server/index.ts"], {
+  demo.start("api", bin("tsx"), ["server/index.ts"], {
     MOSS_PULSE_PORT: apiPort,
     MOSS_PULSE_DATA_DIR: "data/demo",
     MOSS_PULSE_BASE_URL: `http://127.0.0.1:${mockPort}`,
@@ -98,7 +65,7 @@ try {
   });
   await waitFor(`http://127.0.0.1:${apiPort}/api/health`, "Moss Pulse API");
 
-  start("web", bin("vite"), ["--host", "127.0.0.1"], {
+  demo.start("web", bin("vite"), ["--host", "127.0.0.1"], {
     MOSS_PULSE_API_URL: `http://127.0.0.1:${apiPort}`,
   });
   await waitFor("http://127.0.0.1:4173/", "Moss Pulse web UI");
@@ -110,5 +77,5 @@ try {
   console.log("");
 } catch (error) {
   console.error(`[demo] ${error instanceof Error ? error.message : String(error)}`);
-  shutdown(1);
+  demo.shutdown(1);
 }

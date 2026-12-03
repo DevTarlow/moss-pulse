@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { createSupervisor } from "./supervisor.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const port = String(Number(process.env.MOSS_PULSE_E2E_PORT || 4175));
@@ -18,32 +18,14 @@ if (!fs.existsSync(serverEntry)) {
 fs.rmSync(dataDir, { recursive: true, force: true });
 fs.mkdirSync(dataDir, { recursive: true });
 
-const children = [];
-let shuttingDown = false;
-
-function shutdown(code) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  for (const child of children) {
-    if (!child.killed) child.kill("SIGTERM");
-  }
-  setTimeout(() => process.exit(code), 300).unref();
-}
+const e2e = createSupervisor({ name: "e2e", cwd: root });
 
 function start(label, args, env = {}) {
-  const child = spawn(process.execPath, args, {
-    cwd: root,
-    env: { ...process.env, ...env },
+  const child = e2e.start(label, process.execPath, args, env, {
     stdio: ["ignore", "pipe", "pipe"],
   });
-  children.push(child);
   child.stdout.on("data", (chunk) => process.stdout.write(`[e2e:${label}] ${chunk}`));
   child.stderr.on("data", (chunk) => process.stderr.write(`[e2e:${label}] ${chunk}`));
-  child.on("exit", (code, signal) => {
-    if (shuttingDown) return;
-    console.error(`[e2e] ${label} exited (${code ?? signal}).`);
-    shutdown(code ?? 1);
-  });
 }
 
 async function waitFor(url, label, timeoutMs = 25_000) {
@@ -57,15 +39,12 @@ async function waitFor(url, label, timeoutMs = 25_000) {
     }
     if (Date.now() - startedAt > timeoutMs) {
       console.error(`[e2e] timed out waiting for ${label} at ${url}`);
-      shutdown(1);
+      e2e.shutdown(1);
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }
-
-process.on("SIGINT", () => shutdown(0));
-process.on("SIGTERM", () => shutdown(0));
 
 start("mock-llama", [path.join(root, "scripts", "mock-llama-server.mjs")], {
   MOCK_LLAMA_PORT: mockPort,

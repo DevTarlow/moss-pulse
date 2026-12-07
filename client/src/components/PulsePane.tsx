@@ -1,4 +1,4 @@
-import type { RunRow, StepMetrics } from "@shared/types";
+import type { HostLocality, ModelInfo, RunRow, StepBenchmarkStats, StepMetrics } from "@shared/types";
 import {
   formatDateTime,
   formatElapsed,
@@ -13,9 +13,12 @@ import { IconButton, StatusDot } from "./ui";
 
 interface PulsePaneProps {
   metrics: StepMetrics | null;
+  stats?: StepBenchmarkStats | null;
   samples: number[];
   baselineSamples: number[];
   baselineRun: RunRow | null;
+  currentModel?: ModelInfo | null;
+  hostLocality?: HostLocality;
   peaks: { vramMb: number | null; powerW: number | null; tempC: number | null } | null;
   compareEnabled: boolean;
   running: boolean;
@@ -46,11 +49,27 @@ function Readout({
   );
 }
 
+function baselineMismatches(
+  baseline: RunRow,
+  model: ModelInfo | null | undefined,
+  hostLocality: HostLocality | undefined,
+): string[] {
+  const diffs: string[] = [];
+  if (model?.name && baseline.modelName && model.name !== baseline.modelName) diffs.push("diff model");
+  if (model?.quant && baseline.quant && model.quant !== baseline.quant) diffs.push("diff quant");
+  if (model?.nCtx && baseline.ctxSize && model.nCtx !== baseline.ctxSize) diffs.push("diff ctx");
+  if (hostLocality && baseline.hostLocality && hostLocality !== baseline.hostLocality) diffs.push("diff host");
+  return diffs;
+}
+
 export function PulsePane({
   metrics,
+  stats = null,
   samples,
   baselineSamples,
   baselineRun,
+  currentModel,
+  hostLocality,
   peaks,
   compareEnabled,
   running,
@@ -68,6 +87,14 @@ export function PulsePane({
       : samples.length === 1
         ? "0.25 s"
         : null;
+  const hasLatencyDetail =
+    metrics !== null &&
+    (metrics.tpotMs !== undefined && metrics.tpotMs !== null ||
+      metrics.itlP95Ms !== undefined && metrics.itlP95Ms !== null ||
+      metrics.cachedPromptTokens !== undefined && metrics.cachedPromptTokens !== null ||
+      metrics.networkOverheadMs !== undefined && metrics.networkOverheadMs !== null ||
+      metrics.tokensPerWatt !== undefined && metrics.tokensPerWatt !== null);
+  const mismatches = baselineRun ? baselineMismatches(baselineRun, currentModel, hostLocality) : [];
 
   return (
     <section className="flex min-h-0 flex-col justify-between gap-4 overflow-y-auto px-5 py-5 sm:px-6">
@@ -104,6 +131,83 @@ export function PulsePane({
           value={metrics && metrics.elapsedMs > 0 ? formatElapsed(metrics.elapsedMs) : "—"}
         />
       </div>
+
+      {hasLatencyDetail ? (
+        <div className="grid shrink-0 grid-cols-2 gap-x-4 gap-y-2 rounded-[10px] border border-line bg-surface px-3.5 py-2.5 sm:grid-cols-4">
+          <div className="min-w-0">
+            <div className="eyebrow">TPOT</div>
+            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
+              {metrics?.tpotMs !== null && metrics?.tpotMs !== undefined ? `${metrics.tpotMs.toFixed(2)} ms` : "—"}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="eyebrow">ITL p50/p95</div>
+            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
+              {metrics?.itlP50Ms !== null && metrics?.itlP50Ms !== undefined && metrics?.itlP95Ms !== null && metrics?.itlP95Ms !== undefined
+                ? `${metrics.itlP50Ms.toFixed(1)} / ${metrics.itlP95Ms.toFixed(1)} ms`
+                : "—"}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="eyebrow">Prompt · KV</div>
+            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
+              {metrics?.promptTokens !== null && metrics?.promptTokens !== undefined
+                ? `${formatTokens(metrics.promptTokens)} · ${formatTokens(metrics.cachedPromptTokens ?? 0)} hit`
+                : "—"}
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="eyebrow">
+              {metrics?.tokensPerWatt !== null && metrics?.tokensPerWatt !== undefined ? "Efficiency" : "Overhead"}
+            </div>
+            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
+              {metrics?.tokensPerWatt !== null && metrics?.tokensPerWatt !== undefined
+                ? `${metrics.tokensPerWatt.toFixed(2)} tok/s/W`
+                : metrics?.networkOverheadMs !== null && metrics?.networkOverheadMs !== undefined
+                  ? `+${metrics.networkOverheadMs.toFixed(0)} ms`
+                  : "—"}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {stats ? (
+        <div className="card shrink-0 px-4 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="eyebrow">Calibration summary</h2>
+            <span className="font-mono text-[0.75rem] text-ink-faint">
+              {stats.warmupCount} warmup · {stats.iterations} runs
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-3 gap-3 font-mono text-[0.8125rem] tabular-nums">
+            <div className="min-w-0">
+              <div className="eyebrow">TG p50 / σ</div>
+              <div className="mt-0.5 truncate text-ink">
+                {formatTps(stats.decodeTps.median)} ± {stats.decodeTps.stddev?.toFixed(1) ?? "—"}
+              </div>
+              <div className="truncate text-[0.75rem] text-ink-faint">
+                CV {stats.decodeTps.cvPct !== null ? `${stats.decodeTps.cvPct.toFixed(1)}%` : "—"}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="eyebrow">PP p50</div>
+              <div className="mt-0.5 truncate text-ink">{formatTps(stats.promptTps.median)} tok/s</div>
+              <div className="truncate text-[0.75rem] text-ink-faint">
+                min {formatTps(stats.promptTps.min)}
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="eyebrow">TTFT p50 / p95</div>
+              <div className="mt-0.5 truncate text-ink">
+                {formatTtft(stats.ttftMs.median)} / {formatTtft(stats.ttftMs.p95)} s
+              </div>
+              <div className="truncate text-[0.75rem] text-ink-faint">
+                TPOT {stats.tpotMs.median?.toFixed(2) ?? "—"} ms
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div className="card flex max-h-[280px] min-h-[190px] flex-1 flex-col px-4 pb-3 pt-3.5">
         <div className="flex shrink-0 items-center justify-between gap-2">
@@ -161,7 +265,9 @@ export function PulsePane({
           </div>
         ) : (
           <p className="mt-2 font-mono text-[0.8125rem] leading-5 text-ink-faint">
-            No GPU peak data captured — CPU-only or telemetry unavailable.
+            {hostLocality === "remote"
+              ? "Remote llama-server — local host GPU peaks omitted."
+              : "No GPU peak data captured — CPU-only or telemetry unavailable."}
           </p>
         )}
       </div>
@@ -178,6 +284,15 @@ export function PulsePane({
                 {baselineRun.suiteName} · {formatDateTime(baselineRun.createdAt)} ·{" "}
                 {ghostVisible ? "overlay on" : "overlay hidden"}
               </div>
+              {mismatches.length > 0 ? (
+                <div className="mt-0.5 flex flex-wrap gap-1.5">
+                  {mismatches.map((flag) => (
+                    <span key={flag} className="chip border-ember/30 text-ember">
+                      {flag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
             <IconButton label="Unpin baseline" onClick={onUnpinBaseline} className="px-2">
               <span className="font-mono text-[0.8125rem]">clear</span>

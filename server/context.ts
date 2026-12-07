@@ -28,7 +28,10 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
   const currentSettings = await settings.get();
   const suites = loadSuites(config.suitesDir);
   const modelProps = new ModelPropsService({ allowRemote: config.allowRemote });
-  const telemetry = new TelemetryService({ simulated: config.simGpu });
+  const telemetry = new TelemetryService({
+    simulated: config.simGpu,
+    targetBaseUrl: currentSettings.baseUrl,
+  });
   const logs = new LogService({ source: currentSettings.logSource, simulated: config.simLogs });
   const runner = new RunManager({
     config,

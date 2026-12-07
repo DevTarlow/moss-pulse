@@ -216,3 +216,21 @@ test("supports keyboard tab navigation and mobile viewport without overflow", as
   await historyTab.press("ArrowLeft");
   await expect(logsTab).toHaveAttribute("aria-selected", "true");
 });
+
+test("runs calibration benchmark with warmup, iterations, and summary stats", async ({ page }) => {
+  const before = await runCount(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Benchmark", exact: true }).click();
+  await expect(page.getByText("Standard benchmark", { exact: true })).toBeVisible();
+  await page.getByLabel("Warmup").fill("1");
+  await page.getByLabel("Iterations").fill("2");
+  await page.getByLabel("Decode tok", { exact: true }).fill("16");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+
+  await expect(page.getByText("complete", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByText("Calibration summary", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 warmup · 2 runs", { exact: true })).toBeVisible();
+  await expect(page.getByText("TPOT", { exact: true })).toBeVisible();
+
+  await expect.poll(() => runCount(page)).toBe(before + 2);
+});

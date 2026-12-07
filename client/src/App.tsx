@@ -22,11 +22,17 @@ function metricsFromRow(row: RunRow): StepMetrics {
     decodeTps: row.decodeTps,
     promptMs: null,
     predictedMs: null,
-    promptTokens: null,
+    promptTokens: row.promptTokens ?? null,
+    cachedPromptTokens: row.cachedTokens ?? null,
     thinkingTokens: row.thinkingTokens ?? 0,
     outputTokens: row.outputTokens ?? 0,
     totalTokens: (row.thinkingTokens ?? 0) + (row.outputTokens ?? 0),
     elapsedMs: 0,
+    tpotMs: row.tpotMs ?? null,
+    itlP50Ms: row.itlP50Ms ?? null,
+    itlP95Ms: row.itlP95Ms ?? null,
+    itlP99Ms: row.itlP99Ms ?? null,
+    networkOverheadMs: row.networkOverheadMs ?? null,
   };
 }
 
@@ -239,6 +245,7 @@ function PulseApp() {
       >
         <RunnerPane
           suites={suites}
+          totalSlots={modelProps?.model?.totalSlots ?? null}
           run={run.state}
           isRunning={isRunning}
           onStart={handleStart}
@@ -253,9 +260,12 @@ function PulseApp() {
         />
         <PulsePane
           metrics={displayMetrics}
+          stats={isRunning ? null : run.state.summary?.stats ?? history.runs[0]?.statsJson ?? null}
           samples={samples}
           baselineSamples={history.baselineRun?.sparkline ?? []}
           baselineRun={history.baselineRun}
+          currentModel={modelProps?.model ?? run.state.model}
+          hostLocality={modelProps?.hostLocality}
           peaks={peaks}
           compareEnabled={compareEnabled}
           running={isRunning}

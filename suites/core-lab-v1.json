@@ -21,7 +21,10 @@
       "temperature": 0.6,
       "maxTokens": 3072,
       "prompt": "Solve this logic grid.\n\nThree lab benches — A, B, C — are each run by one operator (June, Kavi, Mara) and each grows exactly one specimen (moss, fern, lichen).\n\nClues:\n1. Mara does not work at bench A.\n2. The fern is not at bench C.\n3. Kavi works at the bench that grows lichen.\n4. June does not grow moss and is not at bench B.\n5. Mara does not work at bench B.\n\nWork through the constraints step by step, then finish with exactly one line in the form `A=<operator>/<specimen>; B=<operator>/<specimen>; C=<operator>/<specimen>` and nothing after it.",
-      "expect": { "uniqueSolution": true }
+      "expect": {
+        "uniqueSolution": true,
+        "expectedLastLine": "A=June/fern; B=Kavi/lichen; C=Mara/moss"
+      }
     },
     {
       "id": "strict-json",
@@ -49,7 +52,15 @@
           }
         }
       ],
-      "expect": { "json": true }
+      "expect": {
+        "json": true,
+        "toolCall": {
+          "name": "create_ticket",
+          "requiredArgs": ["title", "priority", "assignee", "tags"],
+          "exactArgs": { "priority": "high", "assignee": "lab-ops" },
+          "includesTags": ["scanner", "upload"]
+        }
+      }
     }
   ]
 }

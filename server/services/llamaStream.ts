@@ -13,6 +13,10 @@ export interface StreamRequest {
   messages: ChatMessage[];
   temperature?: number;
   maxTokens?: number;
+  seed?: number;
+  cachePrompt?: boolean;
+  ignoreEos?: boolean;
+  timingsPerToken?: boolean;
   tools?: unknown[];
   signal?: AbortSignal;
 }
@@ -26,6 +30,8 @@ export interface StreamResult {
   usage: Usage | null;
   timings: Timings | null;
   finishReason: string | null;
+  systemFingerprint: string | null;
+  itlSamplesMs: number[];
   warnings: string[];
 }
 
@@ -54,16 +60,20 @@ function toNumber(value: unknown): number | null {
 
 export function normalizeUsage(raw: unknown): Usage | null {
   if (!isRecord(raw)) return null;
-  return {
+  const details = isRecord(raw.prompt_tokens_details) ? raw.prompt_tokens_details : null;
+  const cachedTokens = details ? toNumber(details.cached_tokens) : null;
+  const usage: Usage = {
     promptTokens: toNumber(raw.prompt_tokens ?? raw.promptTokens),
     completionTokens: toNumber(raw.completion_tokens ?? raw.completionTokens),
     totalTokens: toNumber(raw.total_tokens ?? raw.totalTokens),
   };
+  if (cachedTokens !== null) usage.cachedTokens = cachedTokens;
+  return usage;
 }
 
 export function normalizeTimings(raw: unknown): Timings | null {
   if (!isRecord(raw)) return null;
-  return {
+  const timings: Timings = {
     promptMs: toNumber(raw.prompt_ms ?? raw.promptMs),
     promptPerSecond: toNumber(raw.prompt_per_second ?? raw.promptPerSecond),
     predictedMs: toNumber(raw.predicted_ms ?? raw.predictedMs),
@@ -71,6 +81,13 @@ export function normalizeTimings(raw: unknown): Timings | null {
     promptN: toNumber(raw.prompt_n ?? raw.promptN),
     predictedN: toNumber(raw.predicted_n ?? raw.predictedN),
   };
+  const cacheN = toNumber(raw.cache_n ?? raw.cacheN);
+  if (cacheN !== null) timings.cacheN = cacheN;
+  const promptPerTokenMs = toNumber(raw.prompt_per_token_ms ?? raw.promptPerTokenMs);
+  if (promptPerTokenMs !== null) timings.promptPerTokenMs = promptPerTokenMs;
+  const predictedPerTokenMs = toNumber(raw.predicted_per_token_ms ?? raw.predictedPerTokenMs);
+  if (predictedPerTokenMs !== null) timings.predictedPerTokenMs = predictedPerTokenMs;
+  return timings;
 }
 
 interface ToolCallAcc {
@@ -85,6 +102,9 @@ interface StreamState {
   usage: Usage | null;
   timings: Timings | null;
   finishReason: string | null;
+  systemFingerprint: string | null;
+  lastTokenChunkAt: number | null;
+  itlSamplesMs: number[];
   warnings: string[];
   sawContent: boolean;
   sawContentText: boolean;
@@ -193,9 +213,20 @@ function finalizeToolCalls(state: StreamState, handlers: StreamHandlers): void {
   handlers.onDelta({ content: `${prefix}${formatToolCallsPayload(ordered)}` });
 }
 
+function recordTokenArrival(state: StreamState): void {
+  const now = performance.now();
+  if (state.lastTokenChunkAt !== null) {
+    state.itlSamplesMs.push(Math.max(0, Math.round((now - state.lastTokenChunkAt) * 100) / 100));
+  }
+  state.lastTokenChunkAt = now;
+}
+
 function handlePayload(payload: unknown, state: StreamState, handlers: StreamHandlers): void {
   if (!isRecord(payload)) return;
 
+  if (typeof payload.system_fingerprint === "string" && payload.system_fingerprint.trim()) {
+    state.systemFingerprint = payload.system_fingerprint.trim();
+  }
   const usage = normalizeUsage(payload.usage);
   if (usage) state.usage = usage;
   const timings = normalizeTimings(payload.timings);
@@ -210,15 +241,18 @@ function handlePayload(payload: unknown, state: StreamState, handlers: StreamHan
   const reasoning = readText(delta?.reasoning_content ?? delta?.reasoning ?? message?.reasoning_content);
   const content = readText(delta?.content ?? message?.content);
   if (reasoning) {
+    recordTokenArrival(state);
     state.sawContent = true;
     handlers.onDelta({ reasoning });
   }
   if (content) {
+    if (!reasoning) recordTokenArrival(state);
     state.sawContent = true;
     state.sawContentText = true;
     handlers.onDelta({ content });
   }
   if (Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0) {
+    if (!reasoning && !content) recordTokenArrival(state);
     handleToolCallDeltas(delta.tool_calls, state, handlers);
   } else if (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0) {
     const calls = message.tool_calls
@@ -251,6 +285,10 @@ function buildBody(request: StreamRequest): string {
   };
   if (request.temperature !== undefined) body.temperature = request.temperature;
   if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
+  if (request.seed !== undefined) body.seed = request.seed;
+  if (request.cachePrompt !== undefined) body.cache_prompt = request.cachePrompt;
+  if (request.ignoreEos !== undefined) body.ignore_eos = request.ignoreEos;
+  if (request.timingsPerToken !== undefined) body.timings_per_token = request.timingsPerToken;
   if (request.tools && request.tools.length > 0) body.tools = request.tools;
   return JSON.stringify(body);
 }
@@ -294,6 +332,9 @@ export async function streamChatCompletion(
     usage: null,
     timings: null,
     finishReason: null,
+    systemFingerprint: null,
+    lastTokenChunkAt: null,
+    itlSamplesMs: [],
     warnings: [],
     sawContent: false,
     sawContentText: false,
@@ -314,6 +355,8 @@ export async function streamChatCompletion(
       usage: state.usage,
       timings: state.timings,
       finishReason: state.finishReason,
+      systemFingerprint: state.systemFingerprint,
+      itlSamplesMs: state.itlSamplesMs,
       warnings: state.warnings,
     };
   }
@@ -370,6 +413,8 @@ export async function streamChatCompletion(
     usage: state.usage,
     timings: state.timings,
     finishReason: state.finishReason,
+    systemFingerprint: state.systemFingerprint,
+    itlSamplesMs: state.itlSamplesMs,
     warnings: state.warnings,
   };
 }

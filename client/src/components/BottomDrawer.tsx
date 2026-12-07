@@ -262,7 +262,7 @@ function HistoryTab({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div tabIndex={0} role="region" aria-label="Saved benchmark runs" className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-left">
           <caption className="visually-hidden">Saved benchmark runs</caption>
           <thead className="sticky top-0 z-10 bg-surface">
@@ -273,6 +273,7 @@ function HistoryTab({
               <SortHeader label="TG tok/s" sortKey="decode_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="PP tok/s" sortKey="prompt_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="TTFT s" sortKey="ttft_ms" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
+              <th scope="col" className="px-2 text-right font-sans text-[0.8125rem] font-medium text-ink-faint">TPOT / p95</th>
               <SortHeader label="VRAM MB" sortKey="peak_vram_mb" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <th className="w-8 px-1" scope="col">
                 <span className="sr-only">Baseline</span>
@@ -282,7 +283,7 @@ function HistoryTab({
           <tbody>
             {history.runs.length === 0 ? (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-[0.875rem] text-ink-muted">
+                <td colSpan={9} className="px-4 py-8 text-center text-[0.875rem] text-ink-muted">
                   {history.error ? `Could not load history: ${history.error}` : "No runs yet. Run the bench to start the lab notebook."}
                 </td>
               </tr>
@@ -324,6 +325,10 @@ function HistoryTab({
                     </td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {formatTtft(run.ttftMs)}
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.75rem] tabular-nums text-ink-faint">
+                      {run.tpotMs !== null && run.tpotMs !== undefined ? `${run.tpotMs.toFixed(1)} ms` : "—"}
+                      {run.itlP95Ms !== null && run.itlP95Ms !== undefined ? ` / ${run.itlP95Ms.toFixed(0)}` : ""}
                     </td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {run.peakVramMb === null ? "—" : run.peakVramMb.toLocaleString("en-US")}

@@ -15,17 +15,11 @@ to SQLite, and any past run can be pinned as a ghost baseline for comparison.
 
 ## What it does
 
-- **Model auto-discovery** from `/props` and `/v1/models` — filename, quantization,
-  context size, chat-template family and tool support.
-- **Streaming inference with exact timings** — `<think>` blocks (and
-  `reasoning_content` deltas) are separated into a collapsible reasoning card;
-  TTFT is measured client-side and the final record snaps to llama.cpp's
-  `prompt_per_second` / `predicted_per_second`.
-- **Live hardware telemetry** from one persistent `nvidia-smi` process plus
-  `/proc/stat` and `/proc/meminfo`, sampled every 500 ms over SSE. CPU-only
-  machines get an honest fallback instead of invented numbers.
-- **A repeatable lab suite** (`suites/core-lab-v1.json`): Python CLI generation,
-  a multi-step reasoning trap, and a strict tool-call JSON extraction.
+- **Model auto-discovery & engine telemetry** from `/props`, `/v1/models`, `/slots`, and Prometheus `/metrics` — filename, quantization, context size, parameter count, active/deferred slots, KV-cache hit ratio, chat-template family and tool support.
+- **Streaming inference with exact timings** — `<think>` blocks (and `reasoning_content` deltas) are separated into a collapsible reasoning card; TTFT, client inter-token latency percentiles (`ITL p50/p95/p99`), `TPOT` (`ms/tok`), network overhead, and `cache_n` (KV-cache hits) are captured alongside llama.cpp's `prompt_per_second` / `predicted_per_second`.
+- **Remote-aware hardware telemetry** from one persistent `nvidia-smi` process plus `/proc/stat` and `/proc/meminfo`, sampled every 500 ms over SSE. CPU-only machines get an honest fallback, and non-loopback targets (with `MOSS_PULSE_ALLOW_REMOTE=1`) clearly separate local-host GPU/CPU sensors from the remote inference engine.
+- **Repeatable lab & calibration suites** (`suites/core-lab-v1.json` for Python CLI generation, verified reasoning trap, and strict tool-call schema validation; `suites/bench-sweep-v1.json` for `llama-bench`-style `pp512`–`pp16384` + `tg128` context scaling).
+- **Standard Benchmark Mode** — run deterministic calibration sweeps (excluded warmup + N measured iterations with `p50`, `mean ± σ`, `p95`, and `CV %`), context-length scaling sweeps, or multi-slot concurrency checks with `cache_prompt=false` and fixed `seed`.
 - **A custom SVG pulse** — 60 fps polyline with a sage gradient fill and an
   optional dashed ghost overlay from a pinned baseline.
 - **SQLite lab notebook** — WAL-mode `runs` table, sortable by decode speed,
@@ -130,18 +124,9 @@ and tool support; editable server URL and connection pill; GPU strip (utilizatio
 VRAM, power, temperature) with thin sage bars that turn terracotta above 80 °C or
 95 % VRAM; system strip (CPU %, RAM, swap).
 
-**Runner (left).** Switch between **Single Prompt** and **Lab Suite**. The suite
-card lists its steps, kinds, sampling temperatures and token caps, with an
-optional **Max tokens** override when running verbose reasoning models; prompts
-expand inline. Streaming output separates the muted reasoning card from the
-final response, renders fenced code blocks (pure-JSON and OpenAI `tool_calls`
-outputs are pretty-printed), shows lightweight `expect` validation chips, and
-flags token-limit truncations (`finish_reason: length`) without collapsing the
-reasoning trace. `Run` is also `⌘/Ctrl+Enter`; `Esc` stops a running bench.
+**Runner (left).** Switch between **Single prompt**, **Lab suite**, and **Benchmark**. Lab suites list their steps, kinds, sampling temperatures and token caps, with an optional **Max tokens** override; **Benchmark** runs deterministic calibration sweeps (warmup + N iterations with `p50 / σ / CV %`), context-length scaling sweeps (`512` to `32k` clamped to `n_ctx`), or parallel concurrency checks with `cache_prompt=false` and fixed `seed`. Streaming output separates the muted reasoning card from the final response, renders fenced code blocks (pure-JSON and OpenAI `tool_calls` outputs are pretty-printed), shows `expect` validation chips, and flags token-limit truncations (`finish_reason: length`) without collapsing the reasoning trace. `Run` is also `⌘/Ctrl+Enter`; `Esc` stops a running bench.
 
-**Pulse (right).** Large monospace decode (`tg`) readout, prompt eval (`pp`), TTFT,
-total tokens split by thinking/output, elapsed time, the live pulse sparkline,
-the peak envelope for the last run, and the pinned baseline chip.
+**Pulse (right).** Large monospace decode (`tg`) readout, prompt eval (`pp`), TTFT, total tokens split by thinking/output, elapsed time, plus `TPOT`, `ITL p50/p95`, KV-cache hit count, overhead/efficiency (`tok/s/W`), calibration summary statistics, the live pulse sparkline, peak envelope, and the pinned baseline chip (with provenance mismatch flags if model, quant, context, or host differ).
 
 **Drawer (bottom).** Tab 1 tails server logs (journal unit or file path, retry,
 follow, clear). Tab 2 is the SQLite run history — sort by TG, PP, TTFT, VRAM or

@@ -34,6 +34,7 @@ export function registerSettingsRoute(app: FastifyInstance, context: AppContext)
     }
     const next = await context.settings.update(patch);
     if (patch.logSource) context.logs.setSource(next.logSource);
+    if (patch.baseUrl) context.telemetry.setTargetBaseUrl(next.baseUrl);
     return next;
   });
 }

@@ -113,12 +113,19 @@ export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh
   );
 }
 
-function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
+function ModelZone({ modelProps, frame }: { modelProps: ModelProps | null; frame: TelemetryFrame | null }) {
   const model = modelProps?.model ?? null;
+  const engine = frame?.engine?.available ? frame.engine : null;
+  const isRemote = modelProps?.hostLocality === "remote";
   return (
     <div className="flex min-w-0 flex-col justify-center gap-1.5 px-5 py-3.5 sm:px-6">
       <div className="flex items-center gap-2">
         <h2 className="eyebrow">Model</h2>
+        {isRemote ? (
+          <span className="chip border-border-control text-ink-muted" title={`Remote server: ${modelProps?.baseUrl ?? ""}`}>
+            remote
+          </span>
+        ) : null}
         {modelProps?.status === "degraded" ? (
           <span className="chip border-ember/30 text-ember">partial props</span>
         ) : null}
@@ -134,6 +141,12 @@ function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
             <span>{model.nCtx ? `ctx ${model.nCtx.toLocaleString("en-US")}` : "ctx ?"}</span>
             <span aria-hidden="true" className="text-line-strong">·</span>
             <span>{model.chatTemplate.present ? model.chatTemplate.family ?? "template" : "no template"}</span>
+            {model.totalSlots ? (
+              <>
+                <span aria-hidden="true" className="text-line-strong">·</span>
+                <span>{model.totalSlots === 1 ? "1 slot" : `${model.totalSlots} slots`}</span>
+              </>
+            ) : null}
             {model.chatTemplate.supportsTools ? (
               <>
                 <span aria-hidden="true" className="text-line-strong">·</span>
@@ -141,6 +154,25 @@ function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
               </>
             ) : null}
           </div>
+          {engine ? (
+            <div className="flex flex-wrap items-center gap-x-2 font-mono text-[0.75rem] text-ink-faint">
+              <span>
+                slots {engine.slotsBusy ?? 0}/{engine.slotsTotal ?? model.totalSlots ?? "?"}
+              </span>
+              {engine.kvCacheHitRatio !== null ? (
+                <>
+                  <span aria-hidden="true" className="text-line-strong">·</span>
+                  <span>kv hit {Math.round(engine.kvCacheHitRatio * 100)}%</span>
+                </>
+              ) : null}
+              {engine.requestsDeferred !== null && engine.requestsDeferred > 0 ? (
+                <>
+                  <span aria-hidden="true" className="text-line-strong">·</span>
+                  <span className="text-ember">deferred {engine.requestsDeferred}</span>
+                </>
+              ) : null}
+            </div>
+          ) : null}
         </>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
@@ -176,6 +208,14 @@ function GpuZone({ frame, status }: { frame: TelemetryFrame | null; status: Tele
         <div className="flex items-center gap-2">
           <h2 className="eyebrow">GPU</h2>
           {frame?.simulated ? <span className="chip border-ember/30 text-ember">demo</span> : null}
+          {!frame?.simulated && frame?.hostLocality === "remote" ? (
+            <span
+              className="chip border-border-control text-ink-faint"
+              title="Local dashboard machine GPU — remote server GPU metrics are not exposed by llama-server"
+            >
+              local host
+            </span>
+          ) : null}
         </div>
         <span className="truncate font-mono text-[0.8125rem] text-ink-faint" title={gpu?.name ?? ""}>
           {status === "dropped"
@@ -241,7 +281,17 @@ function SystemZone({ frame }: { frame: TelemetryFrame | null }) {
   return (
     <div className="flex min-w-0 flex-col justify-center gap-2 px-5 py-3.5 sm:px-6">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="eyebrow">System</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="eyebrow">System</h2>
+          {!frame?.simulated && frame?.hostLocality === "remote" ? (
+            <span
+              className="chip border-border-control text-ink-faint"
+              title="Local dashboard machine CPU/RAM — not the remote llama-server"
+            >
+              local host
+            </span>
+          ) : null}
+        </div>
         <span className="font-mono text-[0.8125rem] text-ink-faint">
           {system ? `${system.cpuCount} threads` : "waiting"}
         </span>
@@ -279,7 +329,7 @@ export function TopRibbon({
   return (
     <section aria-label="Hardware and model status" className="grid border-b border-line bg-canvas/80 lg:grid-cols-[1.05fr_1.6fr_1fr]">
       <div className="min-w-0 lg:border-r lg:border-line">
-        <ModelZone modelProps={modelProps} />
+        <ModelZone modelProps={modelProps} frame={telemetry} />
       </div>
       <div className="min-w-0 border-t border-line lg:border-t-0 lg:border-r">
         <GpuZone frame={telemetry} status={telemetryStatus} />

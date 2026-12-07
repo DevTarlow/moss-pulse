@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { ChatTemplateInfo, ModelInfo, ModelProps } from "../../shared/types.js";
 import { HttpError } from "./httpError.js";
-import { assertAllowedBaseUrl } from "./url.js";
+import { assertAllowedBaseUrl, isLoopbackUrl } from "./url.js";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -83,15 +83,21 @@ export function parseModelInfo(propsPayload: unknown, modelsPayload: unknown): M
     : null;
   const generationSettings = isRecord(props?.default_generation_settings) ? props.default_generation_settings : null;
   const templateCaps = isRecord(props?.chat_template_caps) ? props.chat_template_caps : null;
+  const modelMeta = isRecord(firstModel?.meta) ? firstModel.meta : null;
   const nCtx =
     readPositiveInt(props?.n_ctx) ??
     readPositiveInt(generationSettings?.n_ctx) ??
+    readPositiveInt(modelMeta?.n_ctx) ??
     null;
   const chatTemplate = readString(props?.chat_template);
-  const ftType = readString(props?.model_ftype);
+  const ftType = readString(props?.model_ftype) ?? readString(modelMeta?.ftype);
 
   const name = aliasName ?? basenameWithoutGguf(modelPath) ?? modelId ?? null;
   if (!name) return null;
+
+  const totalSlots = readPositiveInt(props?.total_slots);
+  const nParams = readPositiveInt(modelMeta?.n_params);
+  const modelSizeBytes = readPositiveInt(modelMeta?.size);
 
   return {
     id: modelId ?? rawAlias ?? basenameWithoutGguf(modelPath),
@@ -100,6 +106,18 @@ export function parseModelInfo(propsPayload: unknown, modelsPayload: unknown): M
     quant: deriveQuant(modelPath) ?? deriveQuant(rawAlias) ?? deriveQuant(ftType),
     nCtx,
     chatTemplate: describeTemplate(chatTemplate, templateCaps),
+    ...(totalSlots !== null ? { totalSlots } : {}),
+    ...(nParams !== null ? { nParams } : {}),
+    ...(modelSizeBytes !== null ? { modelSizeBytes } : {}),
+    ...(props
+      ? {
+          endpoints: {
+            props: true,
+            slots: props.endpoint_slots === true,
+            metrics: props.endpoint_metrics === true,
+          },
+        }
+      : {}),
   };
 }
 
@@ -187,6 +205,7 @@ export class ModelPropsService {
 
     return {
       baseUrl,
+      hostLocality: isLoopbackUrl(baseUrl) ? "local" : "remote",
       status,
       latencyMs: Date.now() - started,
       checkedAt: new Date().toISOString(),

@@ -1,9 +1,11 @@
 /** Shared DTOs and SSE event unions used by both the Fastify server and the React client. */
 
 export type IsoTimestamp = string;
-export type RunMode = "single" | "suite";
+export type RunMode = "single" | "suite" | "bench";
+export type BenchPreset = "calibration" | "context-sweep" | "concurrency";
+export type HostLocality = "local" | "remote";
 export type DeltaChannel = "thinking" | "output";
-export type SuiteStepKind = "coding" | "reasoning" | "tool-call" | "custom";
+export type SuiteStepKind = "coding" | "reasoning" | "tool-call" | "custom" | "calibration";
 export type ConnectionStatus = "online" | "degraded" | "offline";
 
 export interface ApiErrorBody {
@@ -16,6 +18,12 @@ export interface ChatTemplateInfo {
   supportsTools: boolean;
 }
 
+export interface ModelEndpoints {
+  props: boolean;
+  slots: boolean;
+  metrics: boolean;
+}
+
 export interface ModelInfo {
   /** Identifier accepted by /v1/chat/completions. */
   id: string | null;
@@ -26,10 +34,16 @@ export interface ModelInfo {
   quant: string | null;
   nCtx: number | null;
   chatTemplate: ChatTemplateInfo;
+  totalSlots?: number | null;
+  nParams?: number | null;
+  modelSizeBytes?: number | null;
+  systemFingerprint?: string | null;
+  endpoints?: ModelEndpoints;
 }
 
 export interface ModelProps {
   baseUrl: string;
+  hostLocality?: HostLocality;
   status: ConnectionStatus;
   latencyMs: number;
   checkedAt: IsoTimestamp;
@@ -42,6 +56,7 @@ export interface Usage {
   promptTokens: number | null;
   completionTokens: number | null;
   totalTokens: number | null;
+  cachedTokens?: number | null;
 }
 
 export interface Timings {
@@ -51,6 +66,9 @@ export interface Timings {
   predictedPerSecond: number | null;
   promptN: number | null;
   predictedN: number | null;
+  cacheN?: number | null;
+  promptPerTokenMs?: number | null;
+  predictedPerTokenMs?: number | null;
 }
 
 export interface GpuTelemetry {
@@ -74,12 +92,33 @@ export interface SystemTelemetry {
   swapTotalGb: number;
 }
 
+export interface EngineTelemetry {
+  available: boolean;
+  baseUrl: string;
+  slotsTotal: number | null;
+  slotsBusy: number | null;
+  requestsProcessing: number | null;
+  requestsDeferred: number | null;
+  promptTokensTotal: number | null;
+  promptTokensCachedTotal: number | null;
+  kvCacheHitRatio: number | null;
+  tokensPredictedTotal: number | null;
+  nTokensMax: number | null;
+  promptTokensPerSec: number | null;
+  predictedTokensPerSec: number | null;
+  speculativeAcceptanceRate: number | null;
+  reason: string | null;
+}
+
 export interface TelemetryFrame {
   /** Epoch milliseconds. */
   at: number;
   simulated: boolean;
+  hostLocality?: HostLocality;
+  baseUrl?: string;
   gpu: GpuTelemetry;
   system: SystemTelemetry;
+  engine?: EngineTelemetry | null;
 }
 
 export type LogSourceKind = "journal" | "file";
@@ -115,6 +154,10 @@ export interface SuiteStep {
   systemPrompt?: string;
   temperature?: number;
   maxTokens?: number;
+  seed?: number;
+  cachePrompt?: boolean;
+  ignoreEos?: boolean;
+  targetPromptTokens?: number;
   tools?: unknown[];
   expect?: Record<string, unknown>;
 }
@@ -142,6 +185,48 @@ export interface RunRequest {
   maxTokens?: number;
   suiteId?: string;
   baseUrl?: string;
+  seed?: number;
+  cachePrompt?: boolean;
+  ignoreEos?: boolean;
+  timingsPerToken?: boolean;
+  benchPreset?: BenchPreset;
+  warmup?: number;
+  iterations?: number;
+  concurrency?: number;
+  contextSizes?: number[];
+  decodeTokens?: number;
+}
+
+export interface MetricSummaryStats {
+  count: number;
+  mean: number | null;
+  median: number | null;
+  p95: number | null;
+  min: number | null;
+  max: number | null;
+  stddev: number | null;
+  cvPct: number | null;
+}
+
+export interface StepBenchmarkStats {
+  warmupCount: number;
+  iterations: number;
+  decodeTps: MetricSummaryStats;
+  promptTps: MetricSummaryStats;
+  ttftMs: MetricSummaryStats;
+  tpotMs: MetricSummaryStats;
+  itlP95Ms: MetricSummaryStats;
+}
+
+export interface ConcurrencySummary {
+  requested: number;
+  totalSlots: number | null;
+  queuedWarning: boolean;
+  completedCount: number;
+  failedCount: number;
+  aggregateDecodeTps: number | null;
+  avgRequestDecodeTps: number | null;
+  wallMs: number;
 }
 
 export interface StepMetrics {
@@ -151,10 +236,17 @@ export interface StepMetrics {
   promptMs: number | null;
   predictedMs: number | null;
   promptTokens: number | null;
+  cachedPromptTokens?: number | null;
   thinkingTokens: number;
   outputTokens: number;
   totalTokens: number;
   elapsedMs: number;
+  tpotMs?: number | null;
+  itlP50Ms?: number | null;
+  itlP95Ms?: number | null;
+  itlP99Ms?: number | null;
+  networkOverheadMs?: number | null;
+  tokensPerWatt?: number | null;
 }
 
 export interface StepValidationResult {
@@ -169,6 +261,11 @@ export interface RunStepDescriptor {
   label: string;
   kind: SuiteStepKind;
   maxTokens: number;
+  isWarmup?: boolean;
+  iteration?: number;
+  totalIterations?: number;
+  targetPromptTokens?: number;
+  concurrency?: number;
 }
 
 export interface RunRow {
@@ -189,6 +286,23 @@ export interface RunRow {
   peakPowerW: number | null;
   peakTempC: number | null;
   sparkline: number[];
+  runMode?: RunMode;
+  baseUrl?: string | null;
+  hostLocality?: HostLocality | null;
+  systemFingerprint?: string | null;
+  temperature?: number | null;
+  seed?: number | null;
+  cachePrompt?: boolean | null;
+  cachedTokens?: number | null;
+  promptTokens?: number | null;
+  tpotMs?: number | null;
+  itlP50Ms?: number | null;
+  itlP95Ms?: number | null;
+  itlP99Ms?: number | null;
+  networkOverheadMs?: number | null;
+  totalSlots?: number | null;
+  validationPassed?: boolean | null;
+  statsJson?: StepBenchmarkStats | null;
 }
 
 export interface RunStepSummary {
@@ -201,6 +315,10 @@ export interface RunStepSummary {
   rowId: string | null;
   finishReason: string | null;
   validation?: StepValidationResult | null;
+  isWarmup?: boolean;
+  iteration?: number;
+  stats?: StepBenchmarkStats | null;
+  concurrency?: ConcurrencySummary | null;
 }
 
 export interface RunSummary {
@@ -210,8 +328,11 @@ export interface RunSummary {
   startedAt: IsoTimestamp;
   completedAt: IsoTimestamp;
   model: ModelInfo | null;
+  hostLocality?: HostLocality;
+  baseUrl?: string;
   metrics: StepMetrics;
   steps: RunStepSummary[];
+  stats?: StepBenchmarkStats | null;
   peaks: {
     vramMb: number | null;
     powerW: number | null;
@@ -267,6 +388,8 @@ export type RunEvent =
       usage: Usage | null;
       timings: Timings | null;
       validation?: StepValidationResult | null;
+      stats?: StepBenchmarkStats | null;
+      concurrency?: ConcurrencySummary | null;
     }
   | {
       type: "step.saved";

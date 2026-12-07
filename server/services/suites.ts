@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Suite, SuiteStep, SuiteStepKind } from "../../shared/types.js";
 
-const KINDS: SuiteStepKind[] = ["coding", "reasoning", "tool-call", "custom"];
+const KINDS: SuiteStepKind[] = ["coding", "reasoning", "tool-call", "custom", "calibration"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -41,6 +41,12 @@ function validateStep(raw: unknown, suiteId: string, index: number): { step: Sui
   if (temperature !== undefined) step.temperature = temperature;
   const maxTokens = readNumber(raw.maxTokens, 1, 32768);
   if (maxTokens !== undefined) step.maxTokens = Math.round(maxTokens);
+  const seed = readNumber(raw.seed, -1, 2_147_483_647);
+  if (seed !== undefined) step.seed = Math.round(seed);
+  if (typeof raw.cachePrompt === "boolean") step.cachePrompt = raw.cachePrompt;
+  if (typeof raw.ignoreEos === "boolean") step.ignoreEos = raw.ignoreEos;
+  const targetPromptTokens = readNumber(raw.targetPromptTokens, 64, 131072);
+  if (targetPromptTokens !== undefined) step.targetPromptTokens = Math.round(targetPromptTokens);
   if (Array.isArray(raw.tools)) step.tools = raw.tools;
   if (isRecord(raw.expect)) step.expect = raw.expect;
   return { step, error: null };
@@ -101,5 +107,10 @@ export function loadSuites(dir: string): SuiteCatalog {
       warnings.push(`${entry} could not be parsed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  suites.sort((a, b) => {
+    if (a.id === "core-lab-v1") return -1;
+    if (b.id === "core-lab-v1") return 1;
+    return a.id.localeCompare(b.id);
+  });
   return { suites, warnings };
 }

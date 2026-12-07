@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type {
+  BenchPreset,
+  ConcurrencySummary,
+  HostLocality,
   IsoTimestamp,
   ModelInfo,
   RunEvent,
@@ -7,6 +10,7 @@ import type {
   RunRequest,
   RunStepSummary,
   RunSummary,
+  StepBenchmarkStats,
   StepMetrics,
   SuiteStepKind,
 } from "../../shared/types.js";
@@ -17,9 +21,10 @@ import type { SettingsService } from "./settings.js";
 import { streamChatCompletion, type ChatMessage, type StreamDelta, type StreamResult } from "./llamaStream.js";
 import { evaluateStepExpect } from "./expect.js";
 import { HttpError } from "./httpError.js";
+import { buildCalibrationPrompt, computeBenchmarkStats, quantile, round1, round2 } from "./stats.js";
 import { ThinkSplitter, estimateTokens } from "./thinkSplitter.js";
 import type { TelemetryService } from "./telemetry.js";
-import { assertAllowedBaseUrl } from "./url.js";
+import { assertAllowedBaseUrl, isLoopbackUrl } from "./url.js";
 
 const SAMPLE_MS = 250;
 const DEFAULT_TEMPERATURE = 0.7;
@@ -33,6 +38,15 @@ export interface PreparedStep {
   systemPrompt: string | null;
   temperature: number;
   maxTokens: number;
+  seed?: number;
+  cachePrompt?: boolean;
+  ignoreEos?: boolean;
+  timingsPerToken?: boolean;
+  targetPromptTokens?: number;
+  isWarmup?: boolean;
+  iteration?: number;
+  totalIterations?: number;
+  concurrency?: number;
   tools?: unknown[];
   expect?: Record<string, unknown>;
 }
@@ -40,8 +54,10 @@ export interface PreparedStep {
 export interface PreparedRun {
   runId: string;
   mode: RunMode;
+  benchPreset?: BenchPreset;
   suiteName: string;
   baseUrl: string;
+  hostLocality: HostLocality;
   model: ModelInfo;
   steps: PreparedStep[];
   startedAt: IsoTimestamp;
@@ -65,17 +81,11 @@ interface PeakSnapshot {
 }
 
 type StepOutcome =
-  | { type: "ok"; summary: RunStepSummary }
+  | { type: "ok"; summary: RunStepSummary; systemFingerprint: string | null }
   | { type: "stopped" }
   | { type: "error"; code: string; message: string };
 
-export function round1(value: number): number {
-  return Math.round(value * 10) / 10;
-}
-
-export function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
+export { round1, round2 };
 
 /** Rolling 1-second decode throughput from token arrival timestamps. */
 export function rollingTps(timestamps: number[], now: number, windowMs = 1000): number {
@@ -141,6 +151,23 @@ export function aggregateMetrics(steps: StepMetrics[], elapsedMs: number): StepM
   const ttfts = steps
     .map((step) => step.ttftMs)
     .filter((value): value is number => value !== null);
+  const tpots = steps
+    .map((step) => step.tpotMs)
+    .filter((value): value is number => value !== null && value !== undefined);
+  const itlP50s = steps
+    .map((step) => step.itlP50Ms)
+    .filter((value): value is number => value !== null && value !== undefined);
+  const itlP95s = steps
+    .map((step) => step.itlP95Ms)
+    .filter((value): value is number => value !== null && value !== undefined);
+  const itlP99s = steps
+    .map((step) => step.itlP99Ms)
+    .filter((value): value is number => value !== null && value !== undefined);
+  const overheads = steps
+    .map((step) => step.networkOverheadMs)
+    .filter((value): value is number => value !== null && value !== undefined);
+  const cachedTokens = sumNullable(steps.map((step) => step.cachedPromptTokens ?? null));
+
   return {
     ttftMs: ttfts.length > 0 ? round1(ttfts.reduce((sum, value) => sum + value, 0) / ttfts.length) : null,
     promptTps: weightedAverage(
@@ -152,10 +179,18 @@ export function aggregateMetrics(steps: StepMetrics[], elapsedMs: number): StepM
     promptMs: sumNullable(steps.map((step) => step.promptMs)),
     predictedMs: sumNullable(steps.map((step) => step.predictedMs)),
     promptTokens: sumNullable(steps.map((step) => step.promptTokens)),
+    ...(cachedTokens !== null ? { cachedPromptTokens: cachedTokens } : {}),
     thinkingTokens: steps.reduce((sum, step) => sum + step.thinkingTokens, 0),
     outputTokens: steps.reduce((sum, step) => sum + step.outputTokens, 0),
     totalTokens: steps.reduce((sum, step) => sum + step.totalTokens, 0),
     elapsedMs,
+    ...(tpots.length > 0 ? { tpotMs: round2(tpots.reduce((a, b) => a + b, 0) / tpots.length) } : {}),
+    ...(itlP50s.length > 0 ? { itlP50Ms: round2(itlP50s.reduce((a, b) => a + b, 0) / itlP50s.length) } : {}),
+    ...(itlP95s.length > 0 ? { itlP95Ms: round2(Math.max(...itlP95s)) } : {}),
+    ...(itlP99s.length > 0 ? { itlP99Ms: round2(Math.max(...itlP99s)) } : {}),
+    ...(overheads.length > 0
+      ? { networkOverheadMs: round1(overheads.reduce((a, b) => a + b, 0) / overheads.length) }
+      : {}),
   };
 }
 
@@ -177,12 +212,15 @@ export class RunManager {
     }
 
     const { model } = await this.deps.modelProps.resolveModel(baseUrl);
-    const { suiteName, steps } = this.buildPlan(request);
+    const hostLocality: HostLocality = isLoopbackUrl(baseUrl) ? "local" : "remote";
+    const { suiteName, steps, benchPreset } = this.buildPlan(request, model);
     return {
       runId: randomUUID(),
       mode: request.mode,
+      ...(benchPreset ? { benchPreset } : {}),
       suiteName,
       baseUrl,
+      hostLocality,
       model,
       steps,
       startedAt: new Date(this.now()).toISOString(),
@@ -201,9 +239,10 @@ export class RunManager {
     const controller = new AbortController();
     this.active.set(runId, controller);
 
+    const recordHostGpu = prepared.hostLocality === "local" || this.deps.config.simulated;
     const peaks: PeakSnapshot = { vramMb: null, powerW: null, tempC: null, gpuName: null };
     const unsubscribeTelemetry = this.deps.telemetry.subscribe((frame) => {
-      if (!frame.gpu.available) return;
+      if (!recordHostGpu || !frame.gpu.available) return;
       if (frame.gpu.name) peaks.gpuName = frame.gpu.name;
       if (frame.gpu.vramUsedMb !== null) {
         peaks.vramMb = peaks.vramMb === null ? frame.gpu.vramUsedMb : Math.max(peaks.vramMb, frame.gpu.vramUsedMb);
@@ -233,9 +272,16 @@ export class RunManager {
           label: step.label,
           kind: step.kind,
           maxTokens: step.maxTokens,
+          ...(step.isWarmup ? { isWarmup: true } : {}),
+          ...(step.iteration !== undefined ? { iteration: step.iteration } : {}),
+          ...(step.totalIterations !== undefined ? { totalIterations: step.totalIterations } : {}),
+          ...(step.targetPromptTokens !== undefined ? { targetPromptTokens: step.targetPromptTokens } : {}),
+          ...(step.concurrency !== undefined ? { concurrency: step.concurrency } : {}),
         })),
       });
 
+      const measuredMetrics: StepMetrics[] = [];
+      let warmupCount = 0;
       for (let index = 0; index < prepared.steps.length; index += 1) {
         if (controller.signal.aborted) {
           send({ type: "run.stopped", runId, index });
@@ -243,7 +289,9 @@ export class RunManager {
         }
         const step = prepared.steps[index];
         if (!step) continue;
-        const outcome = await this.runStep(prepared, index, step, controller.signal, send, peaks);
+        const outcome = step.concurrency && step.concurrency > 1
+          ? await this.runConcurrentStep(prepared, index, step, controller.signal, send, peaks)
+          : await this.runStep(prepared, index, step, controller.signal, send, peaks);
         if (outcome.type === "stopped") {
           send({ type: "run.stopped", runId, index });
           return;
@@ -253,6 +301,26 @@ export class RunManager {
           return;
         }
         summaries.push(outcome.summary);
+        if (step.isWarmup) {
+          warmupCount += 1;
+        } else {
+          measuredMetrics.push(outcome.summary.metrics);
+        }
+      }
+
+      const measuredSummaries = summaries.filter((entry) => !entry.isWarmup);
+      const aggregateSource = (measuredSummaries.length > 0 ? measuredSummaries : summaries).map((entry) => entry.metrics);
+      const benchStats: StepBenchmarkStats | null =
+        prepared.mode === "bench" && prepared.benchPreset === "calibration" && measuredMetrics.length > 0
+          ? computeBenchmarkStats(measuredMetrics, warmupCount)
+          : null;
+
+      if (benchStats && summaries.length > 0) {
+        const lastMeasured = [...summaries].reverse().find((entry) => !entry.isWarmup);
+        if (lastMeasured) {
+          lastMeasured.stats = benchStats;
+          if (lastMeasured.rowId) this.deps.db.updateRunStats(lastMeasured.rowId, benchStats);
+        }
       }
 
       const summary: RunSummary = {
@@ -262,11 +330,11 @@ export class RunManager {
         startedAt: prepared.startedAt,
         completedAt: new Date(this.now()).toISOString(),
         model: prepared.model,
-        metrics: aggregateMetrics(
-          summaries.map((entry) => entry.metrics),
-          this.now() - runStartedAt,
-        ),
+        hostLocality: prepared.hostLocality,
+        baseUrl: prepared.baseUrl,
+        metrics: aggregateMetrics(aggregateSource, this.now() - runStartedAt),
         steps: summaries,
+        ...(benchStats ? { stats: benchStats } : {}),
         peaks: {
           vramMb: peaks.vramMb === null ? null : Math.round(peaks.vramMb),
           powerW: peaks.powerW === null ? null : round1(peaks.powerW),
@@ -282,7 +350,10 @@ export class RunManager {
     }
   }
 
-  private buildPlan(request: RunRequest): { suiteName: string; steps: PreparedStep[] } {
+  private buildPlan(
+    request: RunRequest,
+    model: ModelInfo,
+  ): { suiteName: string; benchPreset?: BenchPreset; steps: PreparedStep[] } {
     if (request.mode === "single") {
       const prompt = request.prompt?.trim();
       if (!prompt) throw new HttpError(400, "invalid_request", "A prompt is required.");
@@ -297,32 +368,177 @@ export class RunManager {
             systemPrompt: cleanSystemPrompt(request.systemPrompt),
             temperature: request.temperature ?? DEFAULT_TEMPERATURE,
             maxTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+            ...(request.seed !== undefined ? { seed: request.seed } : {}),
+            ...(request.cachePrompt !== undefined ? { cachePrompt: request.cachePrompt } : {}),
+            ...(request.ignoreEos !== undefined ? { ignoreEos: request.ignoreEos } : {}),
+            ...(request.timingsPerToken !== undefined ? { timingsPerToken: request.timingsPerToken } : {}),
           },
         ],
       };
+    }
+
+    if (request.mode === "bench") {
+      return this.buildBenchPlan(request, model);
     }
 
     const suite = this.deps.suites.find((entry) => entry.id === request.suiteId);
     if (!suite) {
       throw new HttpError(404, "suite_not_found", `No lab suite named "${request.suiteId}".`);
     }
+    const maxSafeCtx = model.nCtx ?? 32768;
     return {
       suiteName: suite.id,
-      steps: suite.steps.map((step) => ({
-        id: step.id,
-        label: step.label,
-        kind: step.kind,
-        prompt: step.prompt,
-        systemPrompt:
-          cleanSystemPrompt(step.systemPrompt) ??
-          cleanSystemPrompt(request.systemPrompt) ??
-          cleanSystemPrompt(suite.systemPrompt),
-        temperature: step.temperature ?? request.temperature ?? DEFAULT_TEMPERATURE,
-        maxTokens: request.maxTokens ?? step.maxTokens ?? DEFAULT_MAX_TOKENS,
-        ...(step.tools ? { tools: step.tools } : {}),
-        ...(step.expect ? { expect: step.expect } : {}),
-      })),
+      steps: suite.steps.map((step) => {
+        const maxTokens = request.maxTokens ?? step.maxTokens ?? DEFAULT_MAX_TOKENS;
+        const clampedTarget = step.targetPromptTokens
+          ? Math.min(step.targetPromptTokens, Math.max(128, maxSafeCtx - maxTokens - 64))
+          : undefined;
+        const prompt = clampedTarget
+          ? buildCalibrationPrompt(clampedTarget, step.prompt)
+          : step.prompt;
+        return {
+          id: step.id,
+          label: clampedTarget && clampedTarget !== step.targetPromptTokens
+            ? `${step.label} (clamped ${clampedTarget})`
+            : step.label,
+          kind: step.kind,
+          prompt,
+          systemPrompt:
+            cleanSystemPrompt(step.systemPrompt) ??
+            cleanSystemPrompt(request.systemPrompt) ??
+            cleanSystemPrompt(suite.systemPrompt),
+          temperature: step.temperature ?? request.temperature ?? DEFAULT_TEMPERATURE,
+          maxTokens,
+          ...(step.seed !== undefined ? { seed: step.seed } : request.seed !== undefined ? { seed: request.seed } : {}),
+          ...(step.cachePrompt !== undefined
+            ? { cachePrompt: step.cachePrompt }
+            : request.cachePrompt !== undefined
+              ? { cachePrompt: request.cachePrompt }
+              : {}),
+          ...(step.ignoreEos !== undefined
+            ? { ignoreEos: step.ignoreEos }
+            : request.ignoreEos !== undefined
+              ? { ignoreEos: request.ignoreEos }
+              : {}),
+          ...(request.timingsPerToken !== undefined ? { timingsPerToken: request.timingsPerToken } : {}),
+          ...(clampedTarget !== undefined ? { targetPromptTokens: clampedTarget } : {}),
+          ...(step.tools ? { tools: step.tools } : {}),
+          ...(step.expect ? { expect: step.expect } : {}),
+        };
+      }),
     };
+  }
+
+  private buildBenchPlan(
+    request: RunRequest,
+    model: ModelInfo,
+  ): { suiteName: string; benchPreset: BenchPreset; steps: PreparedStep[] } {
+    const preset: BenchPreset = request.benchPreset ?? "calibration";
+    const decodeTokens = request.decodeTokens ?? request.maxTokens ?? 128;
+    const temperature = request.temperature ?? 0;
+    const seed = request.seed ?? 42;
+    const cachePrompt = request.cachePrompt ?? false;
+    const ignoreEos = request.ignoreEos ?? true;
+    const systemPrompt =
+      cleanSystemPrompt(request.systemPrompt) ??
+      "You are a latency calibration target. Continue the numbered stream cleanly without commentary.";
+    const maxSafeCtx = model.nCtx ?? 32768;
+
+    if (preset === "context-sweep") {
+      const requestedSizes = request.contextSizes ?? [512, 2048, 8192, 16384];
+      const maxPromptBudget = Math.max(128, maxSafeCtx - decodeTokens - 64);
+      const uniqueClamped = Array.from(
+        new Set(requestedSizes.map((size) => Math.min(size, maxPromptBudget))),
+      ).sort((a, b) => a - b);
+
+      const steps: PreparedStep[] = uniqueClamped.map((target) => ({
+        id: `ctx-${target}`,
+        label: `pp${target} + tg${decodeTokens}`,
+        kind: "calibration",
+        prompt: buildCalibrationPrompt(target, request.prompt),
+        systemPrompt,
+        temperature,
+        maxTokens: decodeTokens,
+        seed,
+        cachePrompt,
+        ignoreEos,
+        timingsPerToken: true,
+        targetPromptTokens: target,
+        expect: { allowLengthFinish: true },
+      }));
+
+      return { suiteName: "bench:context-sweep", benchPreset: preset, steps };
+    }
+
+    if (preset === "concurrency") {
+      const concurrency = request.concurrency ?? 2;
+      const prompt = request.prompt?.trim() || buildCalibrationPrompt(512);
+      return {
+        suiteName: "bench:concurrency",
+        benchPreset: preset,
+        steps: [
+          {
+            id: `conc-${concurrency}`,
+            label: `${concurrency}x parallel (${decodeTokens} tok)`,
+            kind: "calibration",
+            prompt,
+            systemPrompt,
+            temperature,
+            maxTokens: decodeTokens,
+            seed,
+            cachePrompt,
+            ignoreEos,
+            timingsPerToken: false,
+            concurrency,
+            expect: { allowLengthFinish: true },
+          },
+        ],
+      };
+    }
+
+    const warmup = request.warmup ?? 1;
+    const iterations = request.iterations ?? 3;
+    const basePrompt = request.prompt?.trim() || buildCalibrationPrompt(512);
+    const steps: PreparedStep[] = [];
+
+    for (let w = 0; w < warmup; w += 1) {
+      steps.push({
+        id: `warmup-${w + 1}`,
+        label: warmup > 1 ? `Warmup ${w + 1}/${warmup}` : "Warmup",
+        kind: "calibration",
+        prompt: basePrompt,
+        systemPrompt,
+        temperature,
+        maxTokens: decodeTokens,
+        seed: seed + w,
+        cachePrompt,
+        ignoreEos,
+        timingsPerToken: true,
+        isWarmup: true,
+        expect: { allowLengthFinish: true },
+      });
+    }
+
+    for (let i = 0; i < iterations; i += 1) {
+      steps.push({
+        id: `iter-${i + 1}`,
+        label: `Iteration ${i + 1}/${iterations}`,
+        kind: "calibration",
+        prompt: basePrompt,
+        systemPrompt,
+        temperature,
+        maxTokens: decodeTokens,
+        seed: seed + warmup + i,
+        cachePrompt,
+        ignoreEos,
+        timingsPerToken: true,
+        iteration: i + 1,
+        totalIterations: iterations,
+        expect: { allowLengthFinish: true },
+      });
+    }
+
+    return { suiteName: "bench:calibration", benchPreset: preset, steps };
   }
 
   private async runStep(
@@ -425,6 +641,10 @@ export class RunManager {
           messages: this.buildMessages(step),
           temperature: step.temperature,
           maxTokens: step.maxTokens,
+          ...(step.seed !== undefined ? { seed: step.seed } : {}),
+          ...(step.cachePrompt !== undefined ? { cachePrompt: step.cachePrompt } : {}),
+          ...(step.ignoreEos !== undefined ? { ignoreEos: step.ignoreEos } : {}),
+          ...(step.timingsPerToken !== undefined ? { timingsPerToken: step.timingsPerToken } : {}),
           ...(step.tools ? { tools: step.tools } : {}),
           signal,
         },
@@ -446,7 +666,7 @@ export class RunManager {
     }
     if (!result) return { type: "error", code: "llama_error", message: "No completion was produced." };
 
-    const metrics = this.finalMetrics(result, deltaCount, firstTokenAt, lastTokenAt, stepStart, splitter);
+    const metrics = this.finalMetrics(result, deltaCount, firstTokenAt, lastTokenAt, stepStart, splitter, peaks);
     const validation = evaluateStepExpect(step.expect, outputText, result.finishReason);
     if (samples.length === 0 && metrics.decodeTps !== null) {
       samples.push(round2(metrics.decodeTps));
@@ -465,6 +685,223 @@ export class RunManager {
       ...(validation ? { validation } : {}),
     });
 
+    let rowId: string | null = null;
+    if (!step.isWarmup) {
+      const row = this.deps.db.insertRun({
+        suiteName: prepared.suiteName,
+        promptLabel: step.label,
+        modelName: prepared.model.name,
+        quant: prepared.model.quant,
+        ctxSize: prepared.model.nCtx,
+        gpuName: peaks.gpuName,
+        ttftMs: metrics.ttftMs,
+        promptTps: metrics.promptTps,
+        decodeTps: metrics.decodeTps,
+        thinkingTokens: metrics.thinkingTokens,
+        outputTokens: metrics.outputTokens,
+        peakVramMb: peaks.vramMb === null ? null : Math.round(peaks.vramMb),
+        peakPowerW: peaks.powerW === null ? null : round1(peaks.powerW),
+        peakTempC: peaks.tempC === null ? null : Math.round(peaks.tempC),
+        sparkline,
+        runMode: prepared.mode,
+        baseUrl: prepared.baseUrl,
+        hostLocality: prepared.hostLocality,
+        systemFingerprint: result.systemFingerprint ?? prepared.model.systemFingerprint ?? null,
+        temperature: step.temperature,
+        seed: step.seed ?? null,
+        cachePrompt: step.cachePrompt ?? null,
+        cachedTokens: metrics.cachedPromptTokens ?? null,
+        promptTokens: metrics.promptTokens,
+        tpotMs: metrics.tpotMs ?? null,
+        itlP50Ms: metrics.itlP50Ms ?? null,
+        itlP95Ms: metrics.itlP95Ms ?? null,
+        itlP99Ms: metrics.itlP99Ms ?? null,
+        networkOverheadMs: metrics.networkOverheadMs ?? null,
+        totalSlots: prepared.model.totalSlots ?? null,
+        validationPassed: validation ? validation.passed : null,
+      });
+      rowId = row.id;
+      send({ type: "step.saved", runId, index, row });
+    }
+
+    return {
+      type: "ok",
+      systemFingerprint: result.systemFingerprint,
+      summary: {
+        index,
+        id: step.id,
+        label: step.label,
+        kind: step.kind,
+        metrics,
+        sparkline,
+        rowId,
+        finishReason: result.finishReason,
+        ...(validation ? { validation } : {}),
+        ...(step.isWarmup ? { isWarmup: true } : {}),
+        ...(step.iteration !== undefined ? { iteration: step.iteration } : {}),
+      },
+    };
+  }
+
+  private async runConcurrentStep(
+    prepared: PreparedRun,
+    index: number,
+    step: PreparedStep,
+    signal: AbortSignal,
+    send: (event: RunEvent) => void,
+    peaks: PeakSnapshot,
+  ): Promise<StepOutcome> {
+    const { runId } = prepared;
+    const requested = Math.max(2, step.concurrency ?? 2);
+    const totalSlots = prepared.model.totalSlots ?? null;
+    const queuedWarning = totalSlots !== null && requested > totalSlots;
+    const stepStart = this.now();
+
+    send({
+      type: "step.started",
+      runId,
+      index,
+      label: step.label,
+      kind: step.kind,
+      startedAt: new Date(stepStart).toISOString(),
+    });
+
+    let activeTokens = 0;
+    const samples: number[] = [];
+    const timer = setInterval(() => {
+      const elapsedSec = Math.max(0.1, (this.now() - stepStart) / 1000);
+      const tps = round2(activeTokens / elapsedSec);
+      samples.push(tps);
+      send({ type: "step.sample", runId, index, tps });
+    }, SAMPLE_MS);
+    timer.unref?.();
+
+    const messages = this.buildMessages(step);
+    const workers = Array.from({ length: requested }, (_, slotIdx) => {
+      let localDeltas = 0;
+      let firstAt: number | null = null;
+      return streamChatCompletion(
+        {
+          baseUrl: prepared.baseUrl,
+          model: prepared.model.id ?? prepared.model.name,
+          messages,
+          temperature: step.temperature,
+          maxTokens: step.maxTokens,
+          ...(step.seed !== undefined ? { seed: step.seed + slotIdx } : {}),
+          ...(step.cachePrompt !== undefined ? { cachePrompt: step.cachePrompt } : {}),
+          ...(step.ignoreEos !== undefined ? { ignoreEos: step.ignoreEos } : {}),
+          signal,
+        },
+        {
+          onDelta: (delta) => {
+            if (firstAt === null) firstAt = this.now();
+            const est = Math.max(1, estimateTokens(`${delta.reasoning ?? ""}${delta.content ?? ""}`));
+            localDeltas += est;
+            activeTokens += est;
+          },
+        },
+      ).then((res) => ({ ok: true as const, res, firstAt, localDeltas }))
+        .catch((err: unknown) => ({ ok: false as const, err }));
+    });
+
+    let settled: Array<
+      | { ok: true; res: StreamResult; firstAt: number | null; localDeltas: number }
+      | { ok: false; err: unknown }
+    >;
+    try {
+      settled = await Promise.all(workers);
+    } finally {
+      clearInterval(timer);
+    }
+
+    if (signal.aborted) return { type: "stopped" };
+
+    const wallMs = Math.max(1, this.now() - stepStart);
+    const successes = settled.filter((s): s is { ok: true; res: StreamResult; firstAt: number | null; localDeltas: number } => s.ok);
+    const failedCount = settled.length - successes.length;
+    if (successes.length === 0) {
+      const firstErr = settled.find((s): s is { ok: false; err: unknown } => !s.ok)?.err;
+      return {
+        type: "error",
+        code: firstErr instanceof HttpError ? firstErr.code : "llama_error",
+        message: firstErr instanceof Error ? firstErr.message : "All concurrent requests failed.",
+      };
+    }
+
+    const totalCompletionTokens = successes.reduce(
+      (sum, item) => sum + (item.res.usage?.completionTokens ?? item.res.timings?.predictedN ?? item.localDeltas),
+      0,
+    );
+    const totalPromptTokens = successes.reduce(
+      (sum, item) => sum + (item.res.timings?.promptN ?? item.res.usage?.promptTokens ?? 0),
+      0,
+    );
+    const aggregateDecodeTps = round2((totalCompletionTokens / wallMs) * 1000);
+    const perReqTps = successes
+      .map((s) => s.res.timings?.predictedPerSecond)
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    const avgRequestDecodeTps =
+      perReqTps.length > 0
+        ? round2(perReqTps.reduce((a, b) => a + b, 0) / perReqTps.length)
+        : round2(aggregateDecodeTps / successes.length);
+    const ttfts = successes
+      .map((s) => (s.firstAt !== null ? s.firstAt - stepStart : null))
+      .filter((v): v is number => v !== null);
+    const avgTtftMs = ttfts.length > 0 ? round1(ttfts.reduce((a, b) => a + b, 0) / ttfts.length) : null;
+    const allItls = successes.flatMap((s) => s.res.itlSamplesMs).sort((a, b) => a - b);
+
+    const concurrencySummary: ConcurrencySummary = {
+      requested,
+      totalSlots,
+      queuedWarning,
+      completedCount: successes.length,
+      failedCount,
+      aggregateDecodeTps,
+      avgRequestDecodeTps,
+      wallMs,
+    };
+
+    const metrics: StepMetrics = {
+      ttftMs: avgTtftMs,
+      promptTps: totalPromptTokens > 0 ? round2((totalPromptTokens / wallMs) * 1000) : null,
+      decodeTps: aggregateDecodeTps,
+      promptMs: null,
+      predictedMs: wallMs,
+      promptTokens: totalPromptTokens,
+      thinkingTokens: 0,
+      outputTokens: totalCompletionTokens,
+      totalTokens: totalCompletionTokens,
+      elapsedMs: wallMs,
+      tpotMs: avgRequestDecodeTps > 0 ? round2(1000 / avgRequestDecodeTps) : null,
+      itlP50Ms: quantile(allItls, 0.5),
+      itlP95Ms: quantile(allItls, 0.95),
+      itlP99Ms: quantile(allItls, 0.99),
+    };
+
+    if (samples.length === 0) samples.push(aggregateDecodeTps);
+    const sparkline = downsample(samples, 300);
+
+    const summaryText = [
+      `Concurrent requests: ${successes.length}/${requested} completed in ${(wallMs / 1000).toFixed(2)}s`,
+      `Aggregate throughput: ${aggregateDecodeTps} tok/s (avg ${avgRequestDecodeTps} tok/s per request)`,
+      queuedWarning
+        ? `Note: llama-server reports total_slots=${totalSlots}, so ${requested} concurrent requests queued on the server.`
+        : `Server slots: ${totalSlots ?? "unknown"}`,
+    ].join("\n");
+    send({ type: "step.delta", runId, index, channel: "output", text: summaryText });
+
+    send({
+      type: "step.metrics",
+      runId,
+      index,
+      metrics,
+      sparkline,
+      finishReason: failedCount > 0 ? "partial" : "stop",
+      usage: null,
+      timings: null,
+      concurrency: concurrencySummary,
+    });
+
     const row = this.deps.db.insertRun({
       suiteName: prepared.suiteName,
       promptLabel: step.label,
@@ -475,17 +912,31 @@ export class RunManager {
       ttftMs: metrics.ttftMs,
       promptTps: metrics.promptTps,
       decodeTps: metrics.decodeTps,
-      thinkingTokens: metrics.thinkingTokens,
-      outputTokens: metrics.outputTokens,
+      thinkingTokens: 0,
+      outputTokens: totalCompletionTokens,
       peakVramMb: peaks.vramMb === null ? null : Math.round(peaks.vramMb),
       peakPowerW: peaks.powerW === null ? null : round1(peaks.powerW),
       peakTempC: peaks.tempC === null ? null : Math.round(peaks.tempC),
       sparkline,
+      runMode: prepared.mode,
+      baseUrl: prepared.baseUrl,
+      hostLocality: prepared.hostLocality,
+      systemFingerprint: successes[0]?.res.systemFingerprint ?? prepared.model.systemFingerprint ?? null,
+      temperature: step.temperature,
+      seed: step.seed ?? null,
+      cachePrompt: step.cachePrompt ?? null,
+      promptTokens: totalPromptTokens,
+      tpotMs: metrics.tpotMs ?? null,
+      itlP50Ms: metrics.itlP50Ms ?? null,
+      itlP95Ms: metrics.itlP95Ms ?? null,
+      itlP99Ms: metrics.itlP99Ms ?? null,
+      totalSlots,
     });
-
     send({ type: "step.saved", runId, index, row });
+
     return {
       type: "ok",
+      systemFingerprint: successes[0]?.res.systemFingerprint ?? null,
       summary: {
         index,
         id: step.id,
@@ -494,8 +945,8 @@ export class RunManager {
         metrics,
         sparkline,
         rowId: row.id,
-        finishReason: result.finishReason,
-        ...(validation ? { validation } : {}),
+        finishReason: failedCount > 0 ? "partial" : "stop",
+        concurrency: concurrencySummary,
       },
     };
   }
@@ -514,16 +965,18 @@ export class RunManager {
     lastTokenAt: number | null,
     stepStart: number,
     splitter: ThinkSplitter,
+    peaks: PeakSnapshot,
   ): StepMetrics {
     const finishedAt = this.now();
     const usage = result.usage;
     const timings = result.timings;
-    const promptTokens = usage?.promptTokens ?? timings?.promptN ?? null;
+    const cachedPromptTokens = timings?.cacheN ?? usage?.cachedTokens ?? null;
+    const uncachedPromptTokens = timings?.promptN ?? usage?.promptTokens ?? null;
     const promptMs = timings?.promptMs ?? null;
     const promptTps =
       timings?.promptPerSecond ??
-      (promptMs !== null && promptMs > 0 && promptTokens !== null
-        ? round2((promptTokens / promptMs) * 1000)
+      (promptMs !== null && promptMs > 0 && uncachedPromptTokens !== null && uncachedPromptTokens > 0
+        ? round2((uncachedPromptTokens / promptMs) * 1000)
         : null);
     const predictedMs = timings?.predictedMs ?? null;
     const completionTokens = usage?.completionTokens ?? timings?.predictedN ?? null;
@@ -532,6 +985,27 @@ export class RunManager {
       (predictedMs !== null && predictedMs > 0 && completionTokens !== null
         ? round2((completionTokens / predictedMs) * 1000)
         : this.decodeFromSpan(deltaCount, firstTokenAt, lastTokenAt));
+
+    const tpotMs =
+      timings?.predictedPerTokenMs !== undefined && timings.predictedPerTokenMs !== null
+        ? round2(timings.predictedPerTokenMs)
+        : predictedMs !== null && predictedMs > 0 && completionTokens !== null && completionTokens > 1
+          ? round2(predictedMs / (completionTokens - 1))
+          : decodeTps !== null && decodeTps > 0
+            ? round2(1000 / decodeTps)
+            : null;
+
+    const sortedItls = [...result.itlSamplesMs].sort((a, b) => a - b);
+    const itlP50Ms = quantile(sortedItls, 0.5);
+    const itlP95Ms = quantile(sortedItls, 0.95);
+    const itlP99Ms = quantile(sortedItls, 0.99);
+    const ttftMs = firstTokenAt === null ? null : round1(firstTokenAt - stepStart);
+    const networkOverheadMs =
+      ttftMs !== null && promptMs !== null ? round1(Math.max(0, ttftMs - promptMs)) : null;
+    const tokensPerWatt =
+      decodeTps !== null && peaks.powerW !== null && peaks.powerW > 0
+        ? round2(decodeTps / peaks.powerW)
+        : null;
 
     let thinking = splitter.thinkingTokens;
     let output = splitter.outputTokens;
@@ -552,16 +1026,23 @@ export class RunManager {
     }
 
     return {
-      ttftMs: firstTokenAt === null ? null : round1(firstTokenAt - stepStart),
+      ttftMs,
       promptTps,
       decodeTps,
       promptMs: promptMs === null ? null : round1(promptMs),
       predictedMs: predictedMs === null ? null : round1(predictedMs),
-      promptTokens,
+      promptTokens: usage?.promptTokens ?? uncachedPromptTokens,
+      ...(cachedPromptTokens !== null ? { cachedPromptTokens } : {}),
       thinkingTokens: thinking,
       outputTokens: output,
       totalTokens: thinking + output,
       elapsedMs: finishedAt - stepStart,
+      ...(tpotMs !== null ? { tpotMs } : {}),
+      ...(itlP50Ms !== null ? { itlP50Ms } : {}),
+      ...(itlP95Ms !== null ? { itlP95Ms } : {}),
+      ...(itlP99Ms !== null ? { itlP99Ms } : {}),
+      ...(networkOverheadMs !== null ? { networkOverheadMs } : {}),
+      ...(tokensPerWatt !== null ? { tokensPerWatt } : {}),
     };
   }
 

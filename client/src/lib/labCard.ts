@@ -1,4 +1,4 @@
-import type { RunRow, RunSummary, StepMetrics } from "@shared/types";
+import type { RunMode, RunRow, RunSummary, StepMetrics } from "@shared/types";
 import { formatDateLong, formatTps, formatTtft, formatTokens, slugify, timestampForFile } from "./format";
 
 export interface LabCardStep {
@@ -8,7 +8,7 @@ export interface LabCardStep {
 }
 
 export interface LabCardData {
-  mode: "single" | "suite";
+  mode: RunMode;
   suiteName: string;
   createdAt: string;
   modelName: string | null;
@@ -87,12 +87,15 @@ export function labCardFromRunRow(row: RunRow): LabCardData {
     ttftMs: row.ttftMs,
     promptTps: row.promptTps,
     decodeTps: row.decodeTps,
+    tpotMs: row.tpotMs ?? null,
+    itlP95Ms: row.itlP95Ms ?? null,
+    cachedPromptTokens: row.cachedTokens ?? null,
     thinkingTokens: row.thinkingTokens ?? 0,
     outputTokens: row.outputTokens ?? 0,
     totalTokens: (row.thinkingTokens ?? 0) + (row.outputTokens ?? 0),
   };
   return {
-    mode: row.suiteName === "single" ? "single" : "suite",
+    mode: row.runMode ?? (row.suiteName === "single" ? "single" : "suite"),
     suiteName: row.suiteName,
     createdAt: row.createdAt,
     modelName: row.modelName,
@@ -147,6 +150,17 @@ export function buildLabCardMarkdown(data: LabCardData): string {
   ];
   const peaks = peakLine(data);
   if (peaks) lines.push(peaks, "");
+  const latencyDetails: string[] = [];
+  if (total.tpotMs !== null && total.tpotMs !== undefined) {
+    latencyDetails.push(`TPOT ${total.tpotMs.toFixed(2)} ms/tok`);
+  }
+  if (total.itlP95Ms !== null && total.itlP95Ms !== undefined) {
+    latencyDetails.push(`ITL p95 ${total.itlP95Ms.toFixed(2)} ms`);
+  }
+  if (total.cachedPromptTokens !== null && total.cachedPromptTokens !== undefined && total.cachedPromptTokens > 0) {
+    latencyDetails.push(`Cached prompt ${total.cachedPromptTokens} tok`);
+  }
+  if (latencyDetails.length > 0) lines.push(latencyDetails.join(" · "), "");
   lines.push("_Exported from Moss Pulse · mossaistudio.com/lab/_", "");
   return lines.join("\n");
 }

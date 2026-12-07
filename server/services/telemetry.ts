@@ -2,7 +2,9 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import readline from "node:readline";
-import type { GpuTelemetry, SystemTelemetry, TelemetryFrame } from "../../shared/types.js";
+import type { EngineTelemetry, GpuTelemetry, HostLocality, SystemTelemetry, TelemetryFrame } from "../../shared/types.js";
+import { fetchEngineTelemetry } from "./llamaMetrics.js";
+import { isLoopbackUrl } from "./url.js";
 
 const ONE_GB_IN_KB = 1024 * 1024;
 const SAMPLE_MS = 500;
@@ -145,10 +147,12 @@ export function round2(value: number): number {
 
 export interface TelemetryServiceOptions {
   simulated: boolean;
+  targetBaseUrl?: string;
   sampleMs?: number;
   idleStopMs?: number;
   spawnFn?: SpawnLike;
   readFileFn?: ReadFileLike;
+  fetchEngineFn?: (baseUrl: string) => Promise<EngineTelemetry>;
   now?: () => number;
   restartOnExit?: boolean;
 }
@@ -159,9 +163,14 @@ export class TelemetryService {
   private readonly idleStopMs: number;
   private readonly spawnFn: SpawnLike;
   private readonly readFileFn: ReadFileLike;
+  private readonly fetchEngineFn: (baseUrl: string) => Promise<EngineTelemetry>;
   private readonly now: () => number;
   private readonly restartOnExit: boolean;
   private readonly simulated: boolean;
+  private targetBaseUrl: string;
+  private lastEngine: EngineTelemetry | null = null;
+  private lastEngineAt = 0;
+  private enginePolling = false;
   private timer: NodeJS.Timeout | null = null;
   private idleTimer: NodeJS.Timeout | null = null;
   private restartTimer: NodeJS.Timeout | null = null;
@@ -180,9 +189,24 @@ export class TelemetryService {
     this.idleStopMs = options.idleStopMs ?? IDLE_STOP_MS;
     this.spawnFn = options.spawnFn ?? (spawn as SpawnLike);
     this.readFileFn = options.readFileFn ?? ((filePath: string) => fs.readFile(filePath, "utf8"));
+    this.fetchEngineFn = options.fetchEngineFn ?? ((url: string) => fetchEngineTelemetry(url));
     this.now = options.now ?? (() => Date.now());
     this.restartOnExit = options.restartOnExit ?? true;
     this.simulated = options.simulated;
+    this.targetBaseUrl = options.targetBaseUrl ?? "";
+  }
+
+  setTargetBaseUrl(baseUrl: string): void {
+    const trimmed = baseUrl.trim();
+    if (trimmed === this.targetBaseUrl) return;
+    this.targetBaseUrl = trimmed;
+    this.lastEngine = null;
+    this.lastEngineAt = 0;
+  }
+
+  getHostLocality(): HostLocality {
+    if (!this.targetBaseUrl) return "local";
+    return isLoopbackUrl(this.targetBaseUrl) ? "local" : "remote";
   }
 
   getSnapshot(): TelemetryFrame | null {
@@ -311,13 +335,41 @@ export class TelemetryService {
     return parsed;
   }
 
+  private refreshEngineAsync(): void {
+    if (!this.targetBaseUrl || this.enginePolling) return;
+    const now = this.now();
+    if (now - this.lastEngineAt < 900) return;
+    const url = this.targetBaseUrl;
+    this.enginePolling = true;
+    void this.fetchEngineFn(url)
+      .then((engine) => {
+        if (this.targetBaseUrl === url) {
+          this.lastEngine = engine;
+          this.lastEngineAt = this.now();
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.enginePolling = false;
+      });
+  }
+
   private async tick(): Promise<void> {
     if (this.disposed || this.ticking) return;
     this.ticking = true;
     try {
+      this.refreshEngineAsync();
       const system = await this.readSystem();
       const gpu = this.simulated ? this.simulatedGpu() : this.gpu;
-      const frame: TelemetryFrame = { at: this.now(), simulated: this.simulated, gpu, system };
+      const frame: TelemetryFrame = {
+        at: this.now(),
+        simulated: this.simulated,
+        hostLocality: this.getHostLocality(),
+        ...(this.targetBaseUrl ? { baseUrl: this.targetBaseUrl } : {}),
+        gpu,
+        system,
+        ...(this.lastEngine ? { engine: this.lastEngine } : {}),
+      };
       this.lastFrame = frame;
       for (const listener of [...this.subscribers]) {
         try {

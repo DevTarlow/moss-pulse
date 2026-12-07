@@ -6,6 +6,8 @@ export function registerModelRoute(app: FastifyInstance, context: AppContext): v
     const query = (request.query ?? {}) as Record<string, unknown>;
     const settings = await context.settings.get();
     const requested = typeof query.baseUrl === "string" ? query.baseUrl.trim() : "";
-    return context.modelProps.probe(requested || settings.baseUrl);
+    const props = await context.modelProps.probe(requested || settings.baseUrl);
+    if (!requested) context.telemetry.setTargetBaseUrl(props.baseUrl);
+    return props;
   });
 }

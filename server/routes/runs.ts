@@ -7,7 +7,7 @@ import { parseRunRequest } from "../services/validation.js";
 
 export function registerRunsRoutes(app: FastifyInstance, context: AppContext): void {
   app.post("/api/run", async (request, reply) => {
-    const input = parseRunRequest(request.body);
+    const input = parseRunRequest(request.body, context.config.allowRemote);
     const prepared = await context.runner.prepare(input);
     const client = attachSse(reply);
     client.onClose(() => context.runner.stop(prepared.runId));

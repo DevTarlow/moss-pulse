@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type {
+  ConcurrencySummary,
   DeltaChannel,
   ModelInfo,
   RunEvent,
   RunMode,
   RunRequest,
   RunSummary,
+  StepBenchmarkStats,
   StepMetrics,
   StepValidationResult,
   SuiteStepKind,
@@ -30,6 +32,9 @@ export interface RunStepView {
   rowId: string | null;
   finishReason: string | null;
   validation: StepValidationResult | null;
+  isWarmup?: boolean;
+  stats?: StepBenchmarkStats | null;
+  concurrency?: ConcurrencySummary | null;
 }
 
 export interface RunStreamState {
@@ -148,6 +153,9 @@ export function runStreamReducer(state: RunStreamState, action: RunStreamAction)
               rowId: null,
               finishReason: null,
               validation: null,
+              ...(descriptor.isWarmup ? { isWarmup: true } : {}),
+              stats: null,
+              concurrency: null,
             })),
           };
         case "step.started":
@@ -172,6 +180,8 @@ export function runStreamReducer(state: RunStreamState, action: RunStreamAction)
             samples: event.sparkline.length > 0 ? event.sparkline : step.samples,
             finishReason: event.finishReason,
             validation: event.validation ?? null,
+            stats: event.stats ?? step.stats ?? null,
+            concurrency: event.concurrency ?? step.concurrency ?? null,
           }));
         case "step.saved":
           return updateStep(state, event.index, (step) => ({

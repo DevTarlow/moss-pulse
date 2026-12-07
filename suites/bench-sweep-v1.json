@@ -1,0 +1,61 @@
+{
+  "id": "bench-sweep-v1",
+  "name": "Context Scaling Sweep v1",
+  "description": "Industry-standard llama-bench style context sweep: deterministic prompt eval (512 to 16k tokens) and fixed 128-token decode with KV-cache bypass.",
+  "version": 1,
+  "systemPrompt": "You are a latency calibration target. Continue the numeric sequence cleanly until stopped.",
+  "steps": [
+    {
+      "id": "ctx-512",
+      "label": "pp512 + tg128",
+      "kind": "calibration",
+      "temperature": 0,
+      "maxTokens": 128,
+      "seed": 42,
+      "cachePrompt": false,
+      "ignoreEos": true,
+      "targetPromptTokens": 512,
+      "prompt": "Continue counting sequentially from the end of this calibration sequence.",
+      "expect": { "allowLengthFinish": true }
+    },
+    {
+      "id": "ctx-2048",
+      "label": "pp2048 + tg128",
+      "kind": "calibration",
+      "temperature": 0,
+      "maxTokens": 128,
+      "seed": 42,
+      "cachePrompt": false,
+      "ignoreEos": true,
+      "targetPromptTokens": 2048,
+      "prompt": "Continue counting sequentially from the end of this calibration sequence.",
+      "expect": { "allowLengthFinish": true }
+    },
+    {
+      "id": "ctx-8192",
+      "label": "pp8192 + tg128",
+      "kind": "calibration",
+      "temperature": 0,
+      "maxTokens": 128,
+      "seed": 42,
+      "cachePrompt": false,
+      "ignoreEos": true,
+      "targetPromptTokens": 8192,
+      "prompt": "Continue counting sequentially from the end of this calibration sequence.",
+      "expect": { "allowLengthFinish": true }
+    },
+    {
+      "id": "ctx-16384",
+      "label": "pp16384 + tg128",
+      "kind": "calibration",
+      "temperature": 0,
+      "maxTokens": 128,
+      "seed": 42,
+      "cachePrompt": false,
+      "ignoreEos": true,
+      "targetPromptTokens": 16384,
+      "prompt": "Continue counting sequentially from the end of this calibration sequence.",
+      "expect": { "allowLengthFinish": true }
+    }
+  ]
+}

@@ -128,11 +128,20 @@ function sendJson(response, status, payload) {
   response.end(body);
 }
 
-function selectResponse(promptText) {
+let activeSlots = 0;
+let totalPromptTokens = 0;
+let totalCachedTokens = 0;
+let totalPredictedTokens = 0;
+
+function selectResponse(promptText, maxTokens) {
   const value = promptText.toLowerCase();
   if (value.includes("linecount") || value.includes("non-blank lines")) return PYTHON_RESPONSE;
   if (value.includes("logic grid") || value.includes("three lab benches")) return LOGIC_RESPONSE;
   if (value.includes("create_ticket")) return JSON_RESPONSE;
+  if (value.includes("calibration stream") || value.includes("calibration sequence")) {
+    const count = maxTokens ?? 128;
+    return Array.from({ length: count }, (_, idx) => `seq_${idx + 1}`).join(" ");
+  }
   return GENERIC_RESPONSE;
 }
 
@@ -159,10 +168,10 @@ async function handleChat(request, response) {
     .join("\n");
   const useToolCallDelta =
     Array.isArray(parsed?.tools) && parsed.tools.length > 0 && promptText.toLowerCase().includes("create_ticket");
-  const answer = selectResponse(promptText);
-  const allTokens = tokenize(answer);
   const rawMax = Number(parsed?.max_tokens);
   const maxTokens = Number.isFinite(rawMax) && rawMax > 0 ? Math.round(rawMax) : null;
+  const answer = selectResponse(promptText, maxTokens);
+  const allTokens = tokenize(answer);
   const truncated = maxTokens !== null && allTokens.length > maxTokens;
   const tokens = truncated ? allTokens.slice(0, maxTokens) : allTokens;
   const finishReason = truncated ? "length" : useToolCallDelta ? "tool_calls" : "stop";
@@ -170,14 +179,19 @@ async function handleChat(request, response) {
   const id = `chatcmpl-moss-${Date.now().toString(36)}`;
   const created = Math.floor(Date.now() / 1000);
   const model = typeof parsed?.model === "string" && parsed.model ? parsed.model : MODEL_ALIAS;
-  const promptTokens = Math.max(6, Math.ceil((promptText.length + 64) / 4));
+  const cachePrompt = parsed?.cache_prompt !== false;
+  const totalPromptSeen = Math.max(6, Math.ceil((promptText.length + 64) / 4));
+  const cachedTokens = cachePrompt && totalPromptTokens > 0 ? Math.min(16, Math.floor(totalPromptSeen / 4)) : 0;
+  const promptTokens = Math.max(1, totalPromptSeen - cachedTokens);
   const promptMs = 140 + Math.floor(Math.random() * 170);
   const targetTps = BASE_TPS * (0.9 + Math.random() * 0.2);
   const perTokenMs = 1000 / targetTps;
 
   let closed = false;
+  activeSlots += 1;
   response.on("close", () => {
     closed = true;
+    activeSlots = Math.max(0, activeSlots - 1);
   });
 
   response.writeHead(200, {
@@ -269,12 +283,18 @@ async function handleChat(request, response) {
   }
 
   const predictedMs = Math.max(1, Date.now() - decodeStart);
+  totalPromptTokens += promptTokens;
+  totalCachedTokens += cachedTokens;
+  totalPredictedTokens += predictedN;
+  const promptTps = round2((promptTokens / promptMs) * 1000);
+  const decodeTps = round2((predictedN / predictedMs) * 1000);
 
   send({
     id,
     object: "chat.completion.chunk",
     created,
     model,
+    system_fingerprint: "mock-b1000",
     choices: [{ index: 0, delta: {}, finish_reason: finishReason }],
   });
   send({
@@ -282,19 +302,24 @@ async function handleChat(request, response) {
     object: "chat.completion.chunk",
     created,
     model,
+    system_fingerprint: "mock-b1000",
     choices: [],
     usage: {
-      prompt_tokens: promptTokens,
+      prompt_tokens: totalPromptSeen,
       completion_tokens: predictedN,
-      total_tokens: promptTokens + predictedN,
+      total_tokens: totalPromptSeen + predictedN,
+      prompt_tokens_details: { cached_tokens: cachedTokens },
     },
     timings: {
+      cache_n: cachedTokens,
       prompt_n: promptTokens,
       prompt_ms: promptMs,
-      prompt_per_second: round2((promptTokens / promptMs) * 1000),
+      prompt_per_token_ms: round2(promptMs / promptTokens),
+      prompt_per_second: promptTps,
       predicted_n: predictedN,
       predicted_ms: predictedMs,
-      predicted_per_second: round2((predictedN / predictedMs) * 1000),
+      predicted_per_token_ms: round2(predictedMs / Math.max(1, predictedN - 1)),
+      predicted_per_second: decodeTps,
     },
   });
 
@@ -317,8 +342,34 @@ const server = http.createServer((request, response) => {
       chat_template_caps: { supports_tools: true, supports_tool_calls: true },
       default_generation_settings: { n_ctx: N_CTX, temperature: 0.7 },
       total_slots: 4,
+      endpoint_slots: true,
+      endpoint_metrics: true,
       build_info: "moss-pulse mock llama-server",
     });
+    return;
+  }
+
+  if (request.method === "GET" && pathname === "/slots") {
+    const slots = Array.from({ length: 4 }, (_, id) => ({
+      id,
+      n_ctx: N_CTX,
+      speculative: false,
+      is_processing: id < activeSlots,
+    }));
+    sendJson(response, 200, slots);
+    return;
+  }
+
+  if (request.method === "GET" && pathname === "/metrics") {
+    const lines = [
+      `llamacpp:prompt_tokens_total ${totalPromptTokens}`,
+      `llamacpp:prompt_tokens_cached_total ${totalCachedTokens}`,
+      `llamacpp:tokens_predicted_total ${totalPredictedTokens}`,
+      `llamacpp:requests_processing ${activeSlots}`,
+      "llamacpp:requests_deferred 0",
+    ].join("\n");
+    response.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    response.end(`${lines}\n`);
     return;
   }
 

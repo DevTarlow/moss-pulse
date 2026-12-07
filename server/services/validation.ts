@@ -1,4 +1,4 @@
-import type { LogSource, RunRequest } from "../../shared/types.js";
+import type { BenchPreset, LogSource, RunRequest } from "../../shared/types.js";
 import { HttpError } from "./httpError.js";
 import { assertAllowedBaseUrl } from "./url.js";
 
@@ -25,11 +25,21 @@ function readOptionalNumber(value: unknown, field: string, min: number, max: num
   return value;
 }
 
-export function parseRunRequest(body: unknown): RunRequest {
+function readOptionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") {
+    throw new HttpError(400, "invalid_request", `${field} must be a boolean.`);
+  }
+  return value;
+}
+
+const BENCH_PRESETS: BenchPreset[] = ["calibration", "context-sweep", "concurrency"];
+
+export function parseRunRequest(body: unknown, allowRemote = false): RunRequest {
   if (!isRecord(body)) throw new HttpError(400, "invalid_request", "Request body must be a JSON object.");
   const mode = body.mode;
-  if (mode !== "single" && mode !== "suite") {
-    throw new HttpError(400, "invalid_request", 'mode must be "single" or "suite".');
+  if (mode !== "single" && mode !== "suite" && mode !== "bench") {
+    throw new HttpError(400, "invalid_request", 'mode must be "single", "suite", or "bench".');
   }
 
   const request: RunRequest = { mode };
@@ -40,10 +50,19 @@ export function parseRunRequest(body: unknown): RunRequest {
   if (temperature !== undefined) request.temperature = temperature;
   const maxTokens = readOptionalNumber(body.maxTokens, "maxTokens", 1, 32768);
   if (maxTokens !== undefined) request.maxTokens = Math.round(maxTokens);
+  const seed = readOptionalNumber(body.seed, "seed", -1, 2_147_483_647);
+  if (seed !== undefined) request.seed = Math.round(seed);
+  const cachePrompt = readOptionalBoolean(body.cachePrompt, "cachePrompt");
+  if (cachePrompt !== undefined) request.cachePrompt = cachePrompt;
+  const ignoreEos = readOptionalBoolean(body.ignoreEos, "ignoreEos");
+  if (ignoreEos !== undefined) request.ignoreEos = ignoreEos;
+  const timingsPerToken = readOptionalBoolean(body.timingsPerToken, "timingsPerToken");
+  if (timingsPerToken !== undefined) request.timingsPerToken = timingsPerToken;
+
   if (body.baseUrl !== undefined) {
     if (typeof body.baseUrl !== "string") throw new HttpError(400, "invalid_request", "baseUrl must be a string.");
     try {
-      request.baseUrl = assertAllowedBaseUrl(body.baseUrl, true);
+      request.baseUrl = assertAllowedBaseUrl(body.baseUrl, allowRemote);
     } catch (error) {
       throw new HttpError(400, "invalid_base_url", error instanceof Error ? error.message : "Invalid URL.");
     }
@@ -51,8 +70,39 @@ export function parseRunRequest(body: unknown): RunRequest {
 
   if (mode === "single") {
     request.prompt = readString(body.prompt, "prompt", 1, 20000);
-  } else {
+  } else if (mode === "suite") {
     request.suiteId = readString(body.suiteId, "suiteId", 1, 120);
+  } else {
+    const presetRaw = body.benchPreset;
+    if (presetRaw !== undefined) {
+      if (typeof presetRaw !== "string" || !BENCH_PRESETS.includes(presetRaw as BenchPreset)) {
+        throw new HttpError(400, "invalid_request", 'benchPreset must be "calibration", "context-sweep", or "concurrency".');
+      }
+      request.benchPreset = presetRaw as BenchPreset;
+    } else {
+      request.benchPreset = "calibration";
+    }
+    const warmup = readOptionalNumber(body.warmup, "warmup", 0, 5);
+    if (warmup !== undefined) request.warmup = Math.round(warmup);
+    const iterations = readOptionalNumber(body.iterations, "iterations", 1, 10);
+    if (iterations !== undefined) request.iterations = Math.round(iterations);
+    const concurrency = readOptionalNumber(body.concurrency, "concurrency", 1, 16);
+    if (concurrency !== undefined) request.concurrency = Math.round(concurrency);
+    const decodeTokens = readOptionalNumber(body.decodeTokens, "decodeTokens", 16, 4096);
+    if (decodeTokens !== undefined) request.decodeTokens = Math.round(decodeTokens);
+    if (body.contextSizes !== undefined) {
+      if (!Array.isArray(body.contextSizes) || body.contextSizes.length === 0 || body.contextSizes.length > 8) {
+        throw new HttpError(400, "invalid_request", "contextSizes must be an array of 1 to 8 token counts.");
+      }
+      request.contextSizes = body.contextSizes.map((entry, idx) => {
+        const num = readOptionalNumber(entry, `contextSizes[${idx}]`, 64, 131072);
+        if (num === undefined) throw new HttpError(400, "invalid_request", `contextSizes[${idx}] is required.`);
+        return Math.round(num);
+      });
+    }
+    if (body.prompt !== undefined) {
+      request.prompt = readString(body.prompt, "prompt", 1, 20000);
+    }
   }
   return request;
 }

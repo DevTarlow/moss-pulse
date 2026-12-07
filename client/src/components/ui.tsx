@@ -97,6 +97,7 @@ const KIND_STYLES: Record<SuiteStepKind, string> = {
   reasoning: "text-ink-muted",
   "tool-call": "text-ember",
   custom: "text-ink-muted",
+  calibration: "text-moss",
 };
 
 export function KindChip({ kind, className = "" }: { kind: SuiteStepKind; className?: string }) {

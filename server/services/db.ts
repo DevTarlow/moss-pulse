@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
-import type { RunHistorySort, RunRow } from "../../shared/types.js";
+import type {
+  HostLocality,
+  RunHistorySort,
+  RunMode,
+  RunRow,
+  StepBenchmarkStats,
+} from "../../shared/types.js";
 
 export interface InsertRunInput {
   suiteName: string;
@@ -19,6 +25,23 @@ export interface InsertRunInput {
   peakPowerW: number | null;
   peakTempC: number | null;
   sparkline: number[];
+  runMode?: RunMode;
+  baseUrl?: string | null;
+  hostLocality?: HostLocality | null;
+  systemFingerprint?: string | null;
+  temperature?: number | null;
+  seed?: number | null;
+  cachePrompt?: boolean | null;
+  cachedTokens?: number | null;
+  promptTokens?: number | null;
+  tpotMs?: number | null;
+  itlP50Ms?: number | null;
+  itlP95Ms?: number | null;
+  itlP99Ms?: number | null;
+  networkOverheadMs?: number | null;
+  totalSlots?: number | null;
+  validationPassed?: boolean | null;
+  statsJson?: StepBenchmarkStats | null;
 }
 
 export interface ListRunsOptions {
@@ -45,6 +68,23 @@ interface DbRunRow {
   peak_power_w: number | null;
   peak_temp_c: number | null;
   sparkline_json: string;
+  run_mode: string | null;
+  base_url: string | null;
+  host_locality: string | null;
+  system_fingerprint: string | null;
+  temperature: number | null;
+  seed: number | null;
+  cache_prompt: number | null;
+  cached_tokens: number | null;
+  prompt_tokens: number | null;
+  tpot_ms: number | null;
+  itl_p50_ms: number | null;
+  itl_p95_ms: number | null;
+  itl_p99_ms: number | null;
+  network_overhead_ms: number | null;
+  total_slots: number | null;
+  validation_passed: number | null;
+  stats_json: string | null;
 }
 
 const SORT_COLUMNS: Record<RunHistorySort, string> = {
@@ -62,6 +102,16 @@ function parseSparkline(raw: string): number[] {
     return parsed.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   } catch {
     return [];
+  }
+}
+
+function parseStats(raw: string | null): StepBenchmarkStats | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null ? (parsed as StepBenchmarkStats) : null;
+  } catch {
+    return null;
   }
 }
 
@@ -84,6 +134,23 @@ function toRunRow(row: DbRunRow): RunRow {
     peakPowerW: row.peak_power_w,
     peakTempC: row.peak_temp_c,
     sparkline: parseSparkline(row.sparkline_json),
+    runMode: row.run_mode === "suite" || row.run_mode === "bench" ? row.run_mode : "single",
+    baseUrl: row.base_url ?? null,
+    hostLocality: row.host_locality === "remote" ? "remote" : row.host_locality === "local" ? "local" : null,
+    systemFingerprint: row.system_fingerprint ?? null,
+    temperature: row.temperature ?? null,
+    seed: row.seed ?? null,
+    cachePrompt: row.cache_prompt === null ? null : row.cache_prompt === 1,
+    cachedTokens: row.cached_tokens ?? null,
+    promptTokens: row.prompt_tokens ?? null,
+    tpotMs: row.tpot_ms ?? null,
+    itlP50Ms: row.itl_p50_ms ?? null,
+    itlP95Ms: row.itl_p95_ms ?? null,
+    itlP99Ms: row.itl_p99_ms ?? null,
+    networkOverheadMs: row.network_overhead_ms ?? null,
+    totalSlots: row.total_slots ?? null,
+    validationPassed: row.validation_passed === null ? null : row.validation_passed === 1,
+    statsJson: parseStats(row.stats_json),
   };
 }
 
@@ -111,6 +178,26 @@ const SCHEMA_V1 = `
   CREATE INDEX IF NOT EXISTS idx_runs_created ON runs(created_at DESC);
 `;
 
+const SCHEMA_V2_COLUMNS = [
+  "ALTER TABLE runs ADD COLUMN run_mode TEXT NOT NULL DEFAULT 'single'",
+  "ALTER TABLE runs ADD COLUMN base_url TEXT",
+  "ALTER TABLE runs ADD COLUMN host_locality TEXT",
+  "ALTER TABLE runs ADD COLUMN system_fingerprint TEXT",
+  "ALTER TABLE runs ADD COLUMN temperature REAL",
+  "ALTER TABLE runs ADD COLUMN seed INTEGER",
+  "ALTER TABLE runs ADD COLUMN cache_prompt INTEGER",
+  "ALTER TABLE runs ADD COLUMN cached_tokens INTEGER",
+  "ALTER TABLE runs ADD COLUMN prompt_tokens INTEGER",
+  "ALTER TABLE runs ADD COLUMN tpot_ms REAL",
+  "ALTER TABLE runs ADD COLUMN itl_p50_ms REAL",
+  "ALTER TABLE runs ADD COLUMN itl_p95_ms REAL",
+  "ALTER TABLE runs ADD COLUMN itl_p99_ms REAL",
+  "ALTER TABLE runs ADD COLUMN network_overhead_ms REAL",
+  "ALTER TABLE runs ADD COLUMN total_slots INTEGER",
+  "ALTER TABLE runs ADD COLUMN validation_passed INTEGER",
+  "ALTER TABLE runs ADD COLUMN stats_json TEXT",
+];
+
 export class RunsDatabase {
   private readonly db: Database.Database;
   readonly filePath: string;
@@ -134,6 +221,18 @@ export class RunsDatabase {
       this.db.exec(SCHEMA_V1);
       this.db.pragma("user_version = 1");
     }
+    if (version < 2) {
+      const existing = new Set(
+        (this.db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>).map((col) => col.name),
+      );
+      for (const sql of SCHEMA_V2_COLUMNS) {
+        const match = /ADD COLUMN (\S+)/.exec(sql);
+        if (match?.[1] && !existing.has(match[1])) {
+          this.db.exec(sql);
+        }
+      }
+      this.db.pragma("user_version = 2");
+    }
   }
 
   insertRun(input: InsertRunInput): RunRow {
@@ -155,6 +254,23 @@ export class RunsDatabase {
       peakPowerW: input.peakPowerW,
       peakTempC: input.peakTempC,
       sparkline: input.sparkline,
+      runMode: input.runMode ?? "single",
+      baseUrl: input.baseUrl ?? null,
+      hostLocality: input.hostLocality ?? null,
+      systemFingerprint: input.systemFingerprint ?? null,
+      temperature: input.temperature ?? null,
+      seed: input.seed ?? null,
+      cachePrompt: input.cachePrompt ?? null,
+      cachedTokens: input.cachedTokens ?? null,
+      promptTokens: input.promptTokens ?? null,
+      tpotMs: input.tpotMs ?? null,
+      itlP50Ms: input.itlP50Ms ?? null,
+      itlP95Ms: input.itlP95Ms ?? null,
+      itlP99Ms: input.itlP99Ms ?? null,
+      networkOverheadMs: input.networkOverheadMs ?? null,
+      totalSlots: input.totalSlots ?? null,
+      validationPassed: input.validationPassed ?? null,
+      statsJson: input.statsJson ?? null,
     };
 
     this.db
@@ -162,11 +278,19 @@ export class RunsDatabase {
         `INSERT INTO runs (
           id, created_at, suite_name, prompt_label, model_name, quant, ctx_size, gpu_name,
           ttft_ms, prompt_tps, decode_tps, thinking_tokens, output_tokens,
-          peak_vram_mb, peak_power_w, peak_temp_c, sparkline_json
+          peak_vram_mb, peak_power_w, peak_temp_c, sparkline_json,
+          run_mode, base_url, host_locality, system_fingerprint,
+          temperature, seed, cache_prompt, cached_tokens, prompt_tokens,
+          tpot_ms, itl_p50_ms, itl_p95_ms, itl_p99_ms, network_overhead_ms,
+          total_slots, validation_passed, stats_json
         ) VALUES (
           @id, @createdAt, @suiteName, @promptLabel, @modelName, @quant, @ctxSize, @gpuName,
           @ttftMs, @promptTps, @decodeTps, @thinkingTokens, @outputTokens,
-          @peakVramMb, @peakPowerW, @peakTempC, @sparklineJson
+          @peakVramMb, @peakPowerW, @peakTempC, @sparklineJson,
+          @runMode, @baseUrl, @hostLocality, @systemFingerprint,
+          @temperature, @seed, @cachePrompt, @cachedTokens, @promptTokens,
+          @tpotMs, @itlP50Ms, @itlP95Ms, @itlP99Ms, @networkOverheadMs,
+          @totalSlots, @validationPassed, @statsJson
         )`,
       )
       .run({
@@ -187,6 +311,23 @@ export class RunsDatabase {
         peakPowerW: row.peakPowerW,
         peakTempC: row.peakTempC,
         sparklineJson: JSON.stringify(row.sparkline),
+        runMode: row.runMode,
+        baseUrl: row.baseUrl,
+        hostLocality: row.hostLocality,
+        systemFingerprint: row.systemFingerprint,
+        temperature: row.temperature,
+        seed: row.seed,
+        cachePrompt: row.cachePrompt === null ? null : row.cachePrompt ? 1 : 0,
+        cachedTokens: row.cachedTokens,
+        promptTokens: row.promptTokens,
+        tpotMs: row.tpotMs,
+        itlP50Ms: row.itlP50Ms,
+        itlP95Ms: row.itlP95Ms,
+        itlP99Ms: row.itlP99Ms,
+        networkOverheadMs: row.networkOverheadMs,
+        totalSlots: row.totalSlots,
+        validationPassed: row.validationPassed === null ? null : row.validationPassed ? 1 : 0,
+        statsJson: row.statsJson ? JSON.stringify(row.statsJson) : null,
       });
 
     return row;
@@ -209,6 +350,12 @@ export class RunsDatabase {
   getRun(id: string): RunRow | null {
     const row = this.db.prepare("SELECT * FROM runs WHERE id = ?").get(id) as DbRunRow | undefined;
     return row ? toRunRow(row) : null;
+  }
+
+  updateRunStats(id: string, stats: StepBenchmarkStats): void {
+    this.db
+      .prepare("UPDATE runs SET stats_json = ? WHERE id = ?")
+      .run(JSON.stringify(stats), id);
   }
 
   count(): number {

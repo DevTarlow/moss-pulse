@@ -148,7 +148,9 @@ the headline metrics, pulse trace, per-step table and peak envelope.
 There is no telemetry, no account, no remote asset and no cloud request. The
 only network traffic is the HTTP/SSE conversation with the configured
 `llama-server`. URLs are restricted to loopback unless
-`MOSS_PULSE_ALLOW_REMOTE=1` is set.
+`MOSS_PULSE_ALLOW_REMOTE=1` is set. Even then, link-local targets
+(`169.254.0.0/16`, `fe80::/10`) and cloud metadata endpoints are always
+refused, so the URL setting can't be aimed at an instance-metadata service.
 
 Delete `data/` to start a fresh notebook.
 
@@ -183,7 +185,7 @@ Run SSE events: `run.started`, `step.started`, `step.delta`, `step.progress`,
 | `MOSS_PULSE_DATA_DIR` | `data` | data directory |
 | `MOSS_PULSE_DB` | `<data>/moss-pulse.db` | SQLite path |
 | `MOSS_PULSE_BASE_URL` | `http://127.0.0.1:8080` | initial llama-server URL |
-| `MOSS_PULSE_ALLOW_REMOTE` | off | permit non-loopback llama-server URLs |
+| `MOSS_PULSE_ALLOW_REMOTE` | off | permit non-loopback llama-server URLs (link-local and cloud metadata targets always refused) |
 | `MOSS_PULSE_SIM_GPU` | off | simulated GPU telemetry (demo) |
 | `MOSS_PULSE_SIM_LOGS` | off | synthetic `llama-server` logs (demo) |
 | `MOCK_LLAMA_PORT` / `MOCK_LLAMA_TPS` | `8080` / `40` | mock server port and token rate |

@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import type {
   HostLocality,
+  MetricSummaryStats,
   RunHistorySort,
   RunMode,
   RunRow,
@@ -105,11 +106,36 @@ function parseSparkline(raw: string): number[] {
   }
 }
 
-function parseStats(raw: string | null): StepBenchmarkStats | null {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const METRIC_SUMMARY_FIELDS = ["count", "mean", "median", "p95", "min", "max", "stddev", "cvPct"] as const;
+
+function isMetricSummary(value: unknown): value is MetricSummaryStats {
+  if (!isRecord(value)) return false;
+  if (typeof value.count !== "number" || !Number.isFinite(value.count)) return false;
+  return METRIC_SUMMARY_FIELDS.every((field) => {
+    const entry = value[field];
+    return entry === null || (typeof entry === "number" && Number.isFinite(entry));
+  });
+}
+
+/**
+ * Benchmark stats are persisted as JSON, so rows written by older or partial
+ * builds may not match the current shape. Reject anything the UI can't render
+ * instead of handing it to PulsePane.
+ */
+function parseStats(raw: string | null | undefined): StepBenchmarkStats | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === "object" && parsed !== null ? (parsed as StepBenchmarkStats) : null;
+    if (!isRecord(parsed)) return null;
+    if (typeof parsed.warmupCount !== "number" || typeof parsed.iterations !== "number") return null;
+    for (const field of ["decodeTps", "promptTps", "ttftMs", "tpotMs", "itlP95Ms"] as const) {
+      if (!isMetricSummary(parsed[field])) return null;
+    }
+    return parsed as unknown as StepBenchmarkStats;
   } catch {
     return null;
   }
@@ -221,16 +247,18 @@ export class RunsDatabase {
       this.db.exec(SCHEMA_V1);
       this.db.pragma("user_version = 1");
     }
-    if (version < 2) {
-      const existing = new Set(
-        (this.db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>).map((col) => col.name),
-      );
-      for (const sql of SCHEMA_V2_COLUMNS) {
-        const match = /ADD COLUMN (\S+)/.exec(sql);
-        if (match?.[1] && !existing.has(match[1])) {
-          this.db.exec(sql);
-        }
+    // Reconcile columns instead of trusting user_version alone so a database
+    // interrupted mid-migration is repaired on the next open.
+    const existing = new Set(
+      (this.db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>).map((col) => col.name),
+    );
+    for (const sql of SCHEMA_V2_COLUMNS) {
+      const match = /ADD COLUMN (\S+)/.exec(sql);
+      if (match?.[1] && !existing.has(match[1])) {
+        this.db.exec(sql);
       }
+    }
+    if (version < 2) {
       this.db.pragma("user_version = 2");
     }
   }

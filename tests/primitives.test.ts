@@ -349,4 +349,23 @@ describe("base URL validation", () => {
     expect(() => assertAllowedBaseUrl("http://192.168.1.5:8080", false)).toThrow(/loopback/);
     expect(assertAllowedBaseUrl("http://192.168.1.5:8080", true)).toBe("http://192.168.1.5:8080");
   });
+
+  it("refuses link-local and cloud metadata targets even when remote mode is enabled", () => {
+    const blocked = [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://169.254.170.2/v2/credentials",
+      "http://2852039166/",
+      "http://[fe80::1]:8080",
+      "http://[::ffff:169.254.169.254]/",
+      "http://[fd00:ec2::254]/",
+      "http://metadata.google.internal/computeMetadata/v1/",
+      "http://100.100.100.200/latest/meta-data/",
+    ];
+    for (const url of blocked) {
+      expect(() => assertAllowedBaseUrl(url, true), url).toThrow(/link-local|metadata/i);
+    }
+    // Ordinary LAN and loopback targets still work in remote mode.
+    expect(assertAllowedBaseUrl("http://10.0.0.150:8080", true)).toBe("http://10.0.0.150:8080");
+    expect(assertAllowedBaseUrl("http://127.0.0.1:8080", true)).toBe("http://127.0.0.1:8080");
+  });
 });

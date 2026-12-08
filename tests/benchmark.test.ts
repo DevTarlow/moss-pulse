@@ -1,11 +1,18 @@
+import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { AddressInfo } from "node:net";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunEvent } from "../shared/types.js";
 import { RunsDatabase } from "../server/services/db.js";
 import { evaluateStepExpect } from "../server/services/expect.js";
-import { buildEngineTelemetry, parsePrometheusMetrics, parseSlotsPayload } from "../server/services/llamaMetrics.js";
+import {
+  buildEngineTelemetry,
+  fetchEngineTelemetry,
+  parsePrometheusMetrics,
+  parseSlotsPayload,
+} from "../server/services/llamaMetrics.js";
 import { streamChatCompletion } from "../server/services/llamaStream.js";
 import { ModelPropsService } from "../server/services/modelProps.js";
 import { RunManager } from "../server/services/runner.js";
@@ -60,6 +67,22 @@ describe("llamaMetrics parser", () => {
     const engine = buildEngineTelemetry("http://127.0.0.1:8080", null, null);
     expect(engine.available).toBe(false);
     expect(engine.slotsTotal).toBeNull();
+  });
+
+  it("bounds /metrics and /slots probes with a short abort timeout", async () => {
+    const server = http.createServer(() => undefined);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const started = Date.now();
+    try {
+      const engine = await fetchEngineTelemetry(`http://127.0.0.1:${port}`, 120);
+      expect(engine.available).toBe(false);
+      expect(engine.reason).toMatch(/unavailable|timed out/i);
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
@@ -259,6 +282,28 @@ describe("benchmark runner & stream parameters", () => {
   });
 });
 
+const LEGACY_V1_SCHEMA = `
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    suite_name TEXT NOT NULL,
+    prompt_label TEXT NOT NULL,
+    model_name TEXT,
+    quant TEXT,
+    ctx_size INTEGER,
+    gpu_name TEXT,
+    ttft_ms REAL,
+    prompt_tps REAL,
+    decode_tps REAL,
+    thinking_tokens INTEGER,
+    output_tokens INTEGER,
+    peak_vram_mb INTEGER,
+    peak_power_w REAL,
+    peak_temp_c INTEGER,
+    sparkline_json TEXT NOT NULL DEFAULT '[]'
+  );
+`;
+
 describe("SQLite v1 -> v2 migration", () => {
   it("migrates an existing v1 database cleanly without losing rows", async () => {
     const tmpDir = await fs.mkdtemp(path.join(process.cwd(), ".test-tmp-mig-"));
@@ -266,25 +311,7 @@ describe("SQLite v1 -> v2 migration", () => {
       const dbPath = path.join(tmpDir, "legacy.db");
       const rawDb = new Database(dbPath);
       rawDb.exec(`
-        CREATE TABLE runs (
-          id TEXT PRIMARY KEY,
-          created_at TEXT NOT NULL,
-          suite_name TEXT NOT NULL,
-          prompt_label TEXT NOT NULL,
-          model_name TEXT,
-          quant TEXT,
-          ctx_size INTEGER,
-          gpu_name TEXT,
-          ttft_ms REAL,
-          prompt_tps REAL,
-          decode_tps REAL,
-          thinking_tokens INTEGER,
-          output_tokens INTEGER,
-          peak_vram_mb INTEGER,
-          peak_power_w REAL,
-          peak_temp_c INTEGER,
-          sparkline_json TEXT NOT NULL DEFAULT '[]'
-        );
+        ${LEGACY_V1_SCHEMA}
         PRAGMA user_version = 1;
         INSERT INTO runs (id, created_at, suite_name, prompt_label, model_name, decode_tps, sparkline_json)
         VALUES ('legacy-1', '2026-01-01T00:00:00.000Z', 'single', 'Legacy prompt', 'old-model', 45.2, '[44,45,46]');
@@ -296,6 +323,27 @@ describe("SQLite v1 -> v2 migration", () => {
       expect(legacyRow?.modelName).toBe("old-model");
       expect(legacyRow?.decodeTps).toBe(45.2);
       expect(legacyRow?.sparkline).toEqual([44, 45, 46]);
+      // Old rows surface as nulls/legacy defaults in the history payload PulsePane renders.
+      expect(legacyRow).toMatchObject({
+        runMode: "single",
+        baseUrl: null,
+        hostLocality: null,
+        systemFingerprint: null,
+        temperature: null,
+        seed: null,
+        cachePrompt: null,
+        cachedTokens: null,
+        promptTokens: null,
+        tpotMs: null,
+        itlP50Ms: null,
+        itlP95Ms: null,
+        itlP99Ms: null,
+        networkOverheadMs: null,
+        totalSlots: null,
+        validationPassed: null,
+        statsJson: null,
+      });
+      expect(migrated.listRuns({ sort: "created_at", direction: "desc", limit: 10 })).toHaveLength(1);
 
       const inserted = migrated.insertRun({
         suiteName: "bench:calibration",
@@ -336,6 +384,39 @@ describe("SQLite v1 -> v2 migration", () => {
       expect(fetched?.cachePrompt).toBe(false);
       expect(fetched?.seed).toBe(42);
       expect(fetched?.validationPassed).toBe(true);
+      migrated.close();
+
+      // Reopening must be a no-op, not a second migration attempt.
+      const reopened = new RunsDatabase(dbPath);
+      expect(reopened.getRun("legacy-1")?.decodeTps).toBe(45.2);
+      expect(reopened.getRun(inserted.id)?.itlP95Ms).toBe(11.2);
+      reopened.close();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("repairs a prematurely-versioned database and ignores unreadable stats JSON", async () => {
+    const tmpDir = await fs.mkdtemp(path.join(process.cwd(), ".test-tmp-mig-"));
+    try {
+      const dbPath = path.join(tmpDir, "partial.db");
+      const rawDb = new Database(dbPath);
+      rawDb.exec(`
+        ${LEGACY_V1_SCHEMA}
+        ALTER TABLE runs ADD COLUMN stats_json TEXT;
+        PRAGMA user_version = 2;
+        INSERT INTO runs (id, created_at, suite_name, prompt_label, decode_tps, sparkline_json, stats_json)
+        VALUES ('partial-1', '2026-02-01T00:00:00.000Z', 'bench', 'Iteration 1/2', 88.4, '[88]', '{"warmupCount":1}');
+      `);
+      rawDb.close();
+
+      const migrated = new RunsDatabase(dbPath);
+      const row = migrated.getRun("partial-1");
+      expect(row?.decodeTps).toBe(88.4);
+      expect(row?.tpotMs).toBeNull();
+      expect(row?.itlP95Ms).toBeNull();
+      expect(row?.statsJson).toBeNull();
+      expect(migrated.listRuns({ sort: "created_at", direction: "desc", limit: 10 })[0]?.id).toBe("partial-1");
       migrated.close();
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });

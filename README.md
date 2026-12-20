@@ -20,7 +20,7 @@ than authoritative benchmarks.
 
 ## What it does
 
-- **Model auto-discovery** from `/props` and `/v1/models` — filename, quantization, context size, parameter count, chat-template family and tool support.
+- **Model auto-discovery** from `/props` and `/v1/models` — filename, quantization, context size, chat-template family, slot count, and tool support.
 - **Streaming runs with reasoning separation** — `<think>` blocks (and `reasoning_content` deltas) go into a collapsible reasoning card alongside TTFT and llama.cpp's `prompt_per_second` / `predicted_per_second`.
 - **Hardware readout** from one persistent `nvidia-smi` process plus `/proc/stat` and `/proc/meminfo`, sampled every 500 ms over SSE. CPU-only machines get an honest fallback, and non-loopback targets (with `MOSS_PULSE_ALLOW_REMOTE=1`) clearly separate local-host GPU/CPU sensors from the remote server.
 - **Optional starter prompts** (`suites/core-lab-v1.json`) — three quick prompts covering Python CLI generation, a logic puzzle, and a JSON tool-call check.
@@ -179,7 +179,7 @@ Delete `data/` to start fresh.
 | `GET /api/runs/:id` | one run |
 | `PATCH /api/runs/:id` | save or clear a one-line note on a run |
 | `GET/POST/DELETE /api/baseline` | read, pin or clear the comparison baseline |
-| `GET /api/suites` | validated lab suites + loader warnings |
+| `GET /api/suites` | validated prompt suites + loader warnings |
 | `GET/PUT /api/settings` | persisted app settings |
 
 Run SSE events: `run.started`, `step.started`, `step.delta`, `step.progress`,
@@ -209,7 +209,7 @@ Run SSE events: `run.started`, `step.started`, `step.delta`, `step.progress`,
 server/          Fastify app, routes, services (runner, telemetry, logs, SQLite)
 client/          React 19 + Vite + Tailwind v4 UI
 shared/          DTOs, event unions, SSE parser shared by both sides
-suites/          JSON lab suites (core-lab-v1.json ships by default)
+suites/          JSON prompt suites (core-lab-v1.json is shown in Starter prompts; bench-sweep-v1.json is hidden from the UI)
 scripts/         dev / demo / mock llama-server / e2e harness
 tests/           Vitest unit + integration tests
 e2e/             Playwright end-to-end and screenshot specs
@@ -225,7 +225,7 @@ fetched from a CDN.
 ```bash
 npm run typecheck    # server (NodeNext), client (bundler), tests — all noEmit
 npm test             # 63 Vitest tests: parsers, splitter, expect, DB, settings, stream, runner, routes
-npm run test:e2e     # build + Playwright: 13 tests against a mock llama-server
+npm run test:e2e     # build + Playwright: 14 tests against a mock llama-server
 npm run test:e2e:live # Playwright live smoke test against http://127.0.0.1:4173 (or MOSS_PULSE_LIVE_URL)
 npm run verify       # typecheck + tests + build + Playwright
 ```

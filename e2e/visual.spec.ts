@@ -2,12 +2,12 @@ import { expect, test } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
 
-test("captures the instrument screens", async ({ page }) => {
+test("captures the app screens", async ({ page }) => {
   await page.goto("/");
   await page.waitForTimeout(1400);
   await page.screenshot({ path: "screenshots/pulse-idle.png" });
 
-  await page.getByRole("button", { name: "Lab suite", exact: true }).click();
+  await page.getByRole("button", { name: "Starter prompts", exact: true }).click();
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByText("step 1 / 3", { exact: true })).toBeVisible();
   await page.waitForTimeout(650);

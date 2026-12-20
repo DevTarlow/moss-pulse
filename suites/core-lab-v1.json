@@ -1,9 +1,9 @@
 {
   "id": "core-lab-v1",
   "name": "Core Lab v1",
-  "description": "A three-prompt calibration sweep: one code synthesis task, one multi-step reasoning trap, and one strict tool-call extraction.",
+  "description": "Three starter prompts to check how a local model feels: a small Python CLI, a logic puzzle, and a JSON tool call.",
   "version": 1,
-  "systemPrompt": "You are the measurement instrument inside the Moss AI Studio lab. Follow every output constraint exactly.",
+  "systemPrompt": "Follow every output constraint clearly and concisely.",
   "steps": [
     {
       "id": "python-cli",

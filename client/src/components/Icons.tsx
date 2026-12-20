@@ -38,16 +38,6 @@ export function PinIcon({ className = "h-3.5 w-3.5" }: IconProps) {
   );
 }
 
-export function DownloadIcon({ className = "h-3.5 w-3.5" }: IconProps) {
-  return (
-    <svg viewBox="0 0 20 20" className={className} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M10 3v9" />
-      <path d="m6.5 8.5 3.5 3.5 3.5-3.5" />
-      <path d="M4 14v2.2c0 .44.36.8.8.8h10.4c.44 0 .8-.36.8-.8V14" />
-    </svg>
-  );
-}
-
 export function CopyIcon({ className = "h-3.5 w-3.5" }: IconProps) {
   return (
     <svg viewBox="0 0 20 20" className={className} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

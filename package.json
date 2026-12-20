@@ -2,7 +2,7 @@
   "name": "moss-pulse",
   "version": "0.1.0",
   "private": true,
-  "description": "Local llama.cpp telemetry and lab bench runner.",
+  "description": "Lightweight local run checker and notes tool for llama.cpp.",
   "license": "MIT",
   "type": "module",
   "engines": {

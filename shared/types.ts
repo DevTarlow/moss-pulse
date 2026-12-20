@@ -303,6 +303,7 @@ export interface RunRow {
   totalSlots?: number | null;
   validationPassed?: boolean | null;
   statsJson?: StepBenchmarkStats | null;
+  note?: string | null;
 }
 
 export interface RunStepSummary {

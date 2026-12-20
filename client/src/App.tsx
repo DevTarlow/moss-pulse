@@ -12,6 +12,7 @@ import { useRunStream } from "./hooks/useRunStream";
 import { useSettings } from "./hooks/useSettings";
 import { useSuites } from "./hooks/useSuites";
 import { apiGet, apiSend, errorMessage } from "./lib/api";
+import { copyText } from "./lib/clipboard";
 
 type DrawerTab = "logs" | "history";
 
@@ -28,11 +29,6 @@ function metricsFromRow(row: RunRow): StepMetrics {
     outputTokens: row.outputTokens ?? 0,
     totalTokens: (row.thinkingTokens ?? 0) + (row.outputTokens ?? 0),
     elapsedMs: 0,
-    tpotMs: row.tpotMs ?? null,
-    itlP50Ms: row.itlP50Ms ?? null,
-    itlP95Ms: row.itlP95Ms ?? null,
-    itlP99Ms: row.itlP99Ms ?? null,
-    networkOverheadMs: row.networkOverheadMs ?? null,
   };
 }
 
@@ -65,7 +61,6 @@ function PulseApp() {
   const [compareEnabled, setCompareEnabled] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("history");
-  const [exporting, setExporting] = useState(false);
   const warnedRef = useRef(false);
 
   const logs = useLogs(drawerOpen && drawerTab === "logs", settings?.logSource);
@@ -143,41 +138,23 @@ function PulseApp() {
     setCompareEnabled((value) => !value);
   }, [history.baselineRun, toast]);
 
-  const summary = run.state.summary;
-  const latestRow = history.runs[0] ?? null;
-  const hasExportData = Boolean(summary || latestRow);
-
-  const handleExport = useCallback(async (): Promise<void> => {
-    if (!summary && !latestRow) {
-      toast("Run the bench before exporting a lab card.", "error");
-      return;
-    }
-    setExporting(true);
-    try {
-      const {
-        buildLabCardMarkdown,
-        copyText,
-        downloadLabCard,
-        labCardFromRunRow,
-        labCardFromSummary,
-      } = await import("./lib/labCard");
-      const exportData = summary ? labCardFromSummary(summary) : labCardFromRunRow(latestRow!);
-      const markdown = buildLabCardMarkdown(exportData);
-      await copyText(markdown);
-      const fileName = await downloadLabCard(exportData);
-      toast(`Lab card copied to clipboard · ${fileName}`, "success");
-    } catch (error) {
-      toast(errorMessage(error), "error");
-    } finally {
-      setExporting(false);
-    }
-  }, [summary, latestRow, toast]);
+  const handleUpdateNote = useCallback(
+    async (runId: string, note: string | null): Promise<boolean> => {
+      try {
+        await history.updateNote(runId, note);
+        return true;
+      } catch (error) {
+        toast(errorMessage(error), "error");
+        return false;
+      }
+    },
+    [history.updateNote, toast],
+  );
 
   const handleCopy = useCallback(
     async (text: string): Promise<void> => {
       if (!text) return;
       try {
-        const { copyText } = await import("./lib/labCard");
         await copyText(text);
         toast("Output copied.", "success");
       } catch (error) {
@@ -245,7 +222,6 @@ function PulseApp() {
       >
         <RunnerPane
           suites={suites}
-          totalSlots={modelProps?.model?.totalSlots ?? null}
           run={run.state}
           isRunning={isRunning}
           onStart={handleStart}
@@ -253,14 +229,10 @@ function PulseApp() {
           compareEnabled={compareEnabled}
           baselineExists={Boolean(history.baselineRun)}
           onToggleCompare={handleToggleCompare}
-          onExport={() => void handleExport()}
-          exportEnabled={hasExportData}
-          exporting={exporting}
           onCopy={(text) => void handleCopy(text)}
         />
         <PulsePane
           metrics={displayMetrics}
-          stats={isRunning ? null : run.state.summary?.stats ?? history.runs[0]?.statsJson ?? null}
           samples={samples}
           baselineSamples={history.baselineRun?.sparkline ?? []}
           baselineRun={history.baselineRun}
@@ -286,6 +258,7 @@ function PulseApp() {
         history={history}
         onPin={(runId) => void handlePin(runId)}
         onUnpin={() => void handleUnpin()}
+        onUpdateNote={handleUpdateNote}
         simulated={simulated}
       />
     </div>

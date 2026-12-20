@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { BaselineResponse, RunHistoryResponse } from "../../shared/types.js";
 import type { AppContext } from "../context.js";
 import { HttpError } from "../services/httpError.js";
-import { parseHistoryQuery } from "../services/validation.js";
+import { parseHistoryQuery, parseRunNote } from "../services/validation.js";
 
 function readRunId(body: unknown): string {
   if (typeof body !== "object" || body === null) {
@@ -28,6 +28,14 @@ export function registerHistoryRoutes(app: FastifyInstance, context: AppContext)
   app.get("/api/runs/:id", async (request) => {
     const params = request.params as { id?: string };
     const run = context.db.getRun(params.id ?? "");
+    if (!run) throw new HttpError(404, "run_not_found", "Run not found.");
+    return { run };
+  });
+
+  app.patch("/api/runs/:id", async (request) => {
+    const params = request.params as { id?: string };
+    const { note } = parseRunNote(request.body);
+    const run = context.db.updateRunNote(params.id ?? "", note);
     if (!run) throw new HttpError(404, "run_not_found", "Run not found.");
     return { run };
   });

@@ -66,6 +66,17 @@ describe("RunsDatabase", () => {
     expect(db.listRuns({ sort: "created_at", direction: "desc", limit: 2 })).toHaveLength(2);
     db.close();
   });
+
+  it("updates and clears a run note", () => {
+    const db = new RunsDatabase(":memory:");
+    const row = insert(db);
+    expect(row.note).toBeNull();
+    expect(db.updateRunNote(row.id, "Quiet fan curve")?.note).toBe("Quiet fan curve");
+    expect(db.getRun(row.id)?.note).toBe("Quiet fan curve");
+    expect(db.updateRunNote(row.id, null)?.note).toBeNull();
+    expect(db.updateRunNote("missing", "nope")).toBeNull();
+    db.close();
+  });
 });
 
 describe("SettingsService", () => {

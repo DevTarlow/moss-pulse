@@ -212,14 +212,81 @@ function SortHeader({
   );
 }
 
+function NoteCell({
+  run,
+  onUpdateNote,
+}: {
+  run: RunRow;
+  onUpdateNote: (runId: string, note: string | null) => Promise<boolean>;
+}) {
+  const saved = run.note ?? "";
+  const [draft, setDraft] = useState(saved);
+  const [saving, setSaving] = useState(false);
+  const inputId = useId();
+
+  useEffect(() => {
+    setDraft(saved);
+  }, [saved]);
+
+  const commit = async (): Promise<void> => {
+    const normalized = draft.replace(/\s+/g, " ").trim();
+    if (normalized === saved) {
+      setDraft(saved);
+      return;
+    }
+    setSaving(true);
+    try {
+      const ok = await onUpdateNote(run.id, normalized.length > 0 ? normalized : null);
+      if (!ok) setDraft(saved);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <td className="min-w-[160px] max-w-[220px] px-2 py-1">
+      <label htmlFor={inputId} className="visually-hidden">
+        Note for {run.promptLabel}
+      </label>
+      <input
+        id={inputId}
+        type="text"
+        maxLength={280}
+        value={draft}
+        disabled={saving}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => void commit()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(saved);
+            event.currentTarget.blur();
+          }
+        }}
+        placeholder="Add note…"
+        title={saved || "Click to add a one-line note"}
+        className="min-h-7 w-full rounded-[4px] border border-transparent bg-transparent px-1.5 font-sans text-[0.8125rem] text-ink outline-none transition-colors placeholder:text-ink-faint/80 hover:border-line focus:border-moss focus:bg-surface disabled:opacity-60"
+      />
+    </td>
+  );
+}
+
 function HistoryTab({
   history,
   onPin,
   onUnpin,
+  onUpdateNote,
 }: {
   history: History;
   onPin: (runId: string) => void;
   onUnpin: () => void;
+  onUpdateNote: (runId: string, note: string | null) => Promise<boolean>;
 }) {
   const didMountSortRef = useRef(false);
   const [sortStatus, setSortStatus] = useState("");
@@ -240,7 +307,7 @@ function HistoryTab({
       </p>
       <div className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-1.5">
         <div className="flex items-center gap-2">
-          <h2 className="eyebrow">Lab notebook</h2>
+          <h2 className="eyebrow">Run notes</h2>
           <span className="font-mono text-[0.8125rem] tabular-nums text-ink-faint">
             {history.runs.length} {history.runs.length === 1 ? "run" : "runs"}
           </span>
@@ -262,9 +329,9 @@ function HistoryTab({
         </div>
       </div>
 
-      <div tabIndex={0} role="region" aria-label="Saved benchmark runs" className="min-h-0 flex-1 overflow-auto">
+      <div tabIndex={0} role="region" aria-label="Saved runs" className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-left">
-          <caption className="visually-hidden">Saved benchmark runs</caption>
+          <caption className="visually-hidden">Saved runs</caption>
           <thead className="sticky top-0 z-10 bg-surface">
             <tr className="border-b border-line [&>th]:py-1.5">
               <SortHeader label="When" sortKey="created_at" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} />
@@ -273,8 +340,8 @@ function HistoryTab({
               <SortHeader label="TG tok/s" sortKey="decode_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="PP tok/s" sortKey="prompt_tps" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
               <SortHeader label="TTFT s" sortKey="ttft_ms" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
-              <th scope="col" className="px-2 text-right font-sans text-[0.8125rem] font-medium text-ink-faint">TPOT / p95</th>
               <SortHeader label="VRAM MB" sortKey="peak_vram_mb" activeSort={history.sort} direction={history.direction} onSort={history.changeSort} align="right" />
+              <th scope="col" className="px-2 font-sans text-[0.8125rem] font-medium text-ink-faint">Note</th>
               <th className="w-8 px-1" scope="col">
                 <span className="sr-only">Baseline</span>
               </th>
@@ -284,7 +351,7 @@ function HistoryTab({
             {history.runs.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-8 text-center text-[0.875rem] text-ink-muted">
-                  {history.error ? `Could not load history: ${history.error}` : "No runs yet. Run the bench to start the lab notebook."}
+                  {history.error ? `Could not load history: ${history.error}` : "No runs yet. Run a prompt to start your local notes."}
                 </td>
               </tr>
             ) : (
@@ -326,13 +393,10 @@ function HistoryTab({
                     <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {formatTtft(run.ttftMs)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.75rem] tabular-nums text-ink-faint">
-                      {run.tpotMs !== null && run.tpotMs !== undefined ? `${run.tpotMs.toFixed(1)} ms` : "—"}
-                      {run.itlP95Ms !== null && run.itlP95Ms !== undefined ? ` / ${run.itlP95Ms.toFixed(0)}` : ""}
-                    </td>
                     <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {run.peakVramMb === null ? "—" : run.peakVramMb.toLocaleString("en-US")}
                     </td>
+                    <NoteCell run={run} onUpdateNote={onUpdateNote} />
                     <td className="px-1 py-1.5 text-right">
                       <IconButton
                         label={pinned ? "Unpin baseline" : "Pin run as baseline"}
@@ -365,6 +429,7 @@ export interface BottomDrawerProps {
   history: History;
   onPin: (runId: string) => void;
   onUnpin: () => void;
+  onUpdateNote: (runId: string, note: string | null) => Promise<boolean>;
   simulated?: boolean;
 }
 
@@ -380,6 +445,7 @@ export function BottomDrawer({
   history,
   onPin,
   onUnpin,
+  onUpdateNote,
   simulated = false,
 }: BottomDrawerProps) {
   const baseTabId = useId();
@@ -410,7 +476,7 @@ export function BottomDrawer({
   return (
     <section aria-label="Logs and run history" className="shrink-0 border-t border-line bg-surface">
       <div className="flex min-h-11 items-stretch justify-between px-3 sm:px-4">
-        <div role="tablist" aria-label="Bench drawer" className="flex items-stretch gap-1">
+        <div role="tablist" aria-label="Logs and history" className="flex items-stretch gap-1">
           <button
             ref={logsTabRef}
             id={logsTabId}
@@ -486,7 +552,7 @@ export function BottomDrawer({
               simulated={simulated}
             />
           ) : (
-            <HistoryTab history={history} onPin={onPin} onUnpin={onUnpin} />
+            <HistoryTab history={history} onPin={onPin} onUnpin={onUnpin} onUpdateNote={onUpdateNote} />
           )}
         </div>
       ) : null}

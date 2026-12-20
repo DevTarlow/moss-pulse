@@ -1,4 +1,4 @@
-import type { HostLocality, ModelInfo, RunRow, StepBenchmarkStats, StepMetrics } from "@shared/types";
+import type { HostLocality, ModelInfo, RunRow, StepMetrics } from "@shared/types";
 import {
   formatDateTime,
   formatElapsed,
@@ -13,7 +13,6 @@ import { IconButton, StatusDot } from "./ui";
 
 interface PulsePaneProps {
   metrics: StepMetrics | null;
-  stats?: StepBenchmarkStats | null;
   samples: number[];
   baselineSamples: number[];
   baselineRun: RunRow | null;
@@ -64,7 +63,6 @@ function baselineMismatches(
 
 export function PulsePane({
   metrics,
-  stats = null,
   samples,
   baselineSamples,
   baselineRun,
@@ -87,13 +85,6 @@ export function PulsePane({
       : samples.length === 1
         ? "0.25 s"
         : null;
-  const hasLatencyDetail =
-    metrics !== null &&
-    (metrics.tpotMs !== undefined && metrics.tpotMs !== null ||
-      metrics.itlP95Ms !== undefined && metrics.itlP95Ms !== null ||
-      metrics.cachedPromptTokens !== undefined && metrics.cachedPromptTokens !== null ||
-      metrics.networkOverheadMs !== undefined && metrics.networkOverheadMs !== null ||
-      metrics.tokensPerWatt !== undefined && metrics.tokensPerWatt !== null);
   const mismatches = baselineRun ? baselineMismatches(baselineRun, currentModel, hostLocality) : [];
 
   return (
@@ -131,83 +122,6 @@ export function PulsePane({
           value={metrics && metrics.elapsedMs > 0 ? formatElapsed(metrics.elapsedMs) : "—"}
         />
       </div>
-
-      {hasLatencyDetail ? (
-        <div className="grid shrink-0 grid-cols-2 gap-x-4 gap-y-2 rounded-[10px] border border-line bg-surface px-3.5 py-2.5 sm:grid-cols-4">
-          <div className="min-w-0">
-            <div className="eyebrow">TPOT</div>
-            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
-              {metrics?.tpotMs !== null && metrics?.tpotMs !== undefined ? `${metrics.tpotMs.toFixed(2)} ms` : "—"}
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="eyebrow">ITL p50/p95</div>
-            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
-              {metrics?.itlP50Ms !== null && metrics?.itlP50Ms !== undefined && metrics?.itlP95Ms !== null && metrics?.itlP95Ms !== undefined
-                ? `${metrics.itlP50Ms.toFixed(1)} / ${metrics.itlP95Ms.toFixed(1)} ms`
-                : "—"}
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="eyebrow">Prompt · KV</div>
-            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
-              {metrics?.promptTokens !== null && metrics?.promptTokens !== undefined
-                ? `${formatTokens(metrics.promptTokens)} · ${formatTokens(metrics.cachedPromptTokens ?? 0)} hit`
-                : "—"}
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="eyebrow">
-              {metrics?.tokensPerWatt !== null && metrics?.tokensPerWatt !== undefined ? "Efficiency" : "Overhead"}
-            </div>
-            <div className="mt-0.5 truncate font-mono text-[0.8125rem] tabular-nums text-ink">
-              {metrics?.tokensPerWatt !== null && metrics?.tokensPerWatt !== undefined
-                ? `${metrics.tokensPerWatt.toFixed(2)} tok/s/W`
-                : metrics?.networkOverheadMs !== null && metrics?.networkOverheadMs !== undefined
-                  ? `+${metrics.networkOverheadMs.toFixed(0)} ms`
-                  : "—"}
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {stats ? (
-        <div className="card shrink-0 px-4 py-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="eyebrow">Calibration summary</h2>
-            <span className="font-mono text-[0.75rem] text-ink-faint">
-              {stats.warmupCount} warmup · {stats.iterations} runs
-            </span>
-          </div>
-          <div className="mt-2 grid grid-cols-3 gap-3 font-mono text-[0.8125rem] tabular-nums">
-            <div className="min-w-0">
-              <div className="eyebrow">TG p50 / σ</div>
-              <div className="mt-0.5 truncate text-ink">
-                {formatTps(stats.decodeTps.median)} ± {stats.decodeTps.stddev?.toFixed(1) ?? "—"}
-              </div>
-              <div className="truncate text-[0.75rem] text-ink-faint">
-                CV {stats.decodeTps.cvPct !== null ? `${stats.decodeTps.cvPct.toFixed(1)}%` : "—"}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="eyebrow">PP p50</div>
-              <div className="mt-0.5 truncate text-ink">{formatTps(stats.promptTps.median)} tok/s</div>
-              <div className="truncate text-[0.75rem] text-ink-faint">
-                min {formatTps(stats.promptTps.min)}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="eyebrow">TTFT p50 / p95</div>
-              <div className="mt-0.5 truncate text-ink">
-                {formatTtft(stats.ttftMs.median)} / {formatTtft(stats.ttftMs.p95)} s
-              </div>
-              <div className="truncate text-[0.75rem] text-ink-faint">
-                TPOT {stats.tpotMs.median?.toFixed(2) ?? "—"} ms
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
 
       <div className="card flex max-h-[280px] min-h-[190px] flex-1 flex-col px-4 pb-3 pt-3.5">
         <div className="flex shrink-0 items-center justify-between gap-2">
@@ -300,10 +214,17 @@ export function PulsePane({
           </div>
         ) : (
           <p className="rounded-[8px] border border-dashed border-line px-3 py-2.5 font-mono text-[0.8125rem] leading-5 text-ink-faint">
-            Pin a run in the history drawer to overlay a ghost baseline on the pulse.
+            Pin a saved run in history to overlay its pulse as a dashed baseline.
           </p>
         )}
       </div>
+
+      <p
+        className="shrink-0 text-[0.75rem] leading-4 text-ink-faint"
+        title="Local runs vary depending on quantization, context size, background apps, and driver versions."
+      >
+        Speeds and memory vary with quantization, context size, background apps, and driver versions.
+      </p>
     </section>
   );
 }

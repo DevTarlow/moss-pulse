@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { BenchPreset, RunMode, RunRequest, Suite, SuiteStep } from "@shared/types";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { RunRequest, Suite, SuiteStep } from "@shared/types";
 import type { RunStreamState } from "../hooks/useRunStream";
 import { clamp } from "../lib/format";
-import { ChevronIcon, DownloadIcon, PinIcon, PlayIcon, StopIcon } from "./Icons";
+import { ChevronIcon, PinIcon, PlayIcon, StopIcon } from "./Icons";
 import { OutputView } from "./OutputView";
 import { Button, KindChip } from "./ui";
 
+type RunnerTab = "single" | "suite";
+
 interface RunnerPaneProps {
   suites: Suite[];
-  totalSlots: number | null;
   run: RunStreamState;
   isRunning: boolean;
   onStart: (request: RunRequest) => void;
@@ -16,9 +17,6 @@ interface RunnerPaneProps {
   compareEnabled: boolean;
   baselineExists: boolean;
   onToggleCompare: () => void;
-  onExport: () => void;
-  exportEnabled: boolean;
-  exporting: boolean;
   onCopy: (text: string) => void;
 }
 
@@ -26,16 +24,15 @@ function ModeToggle({
   mode,
   onChange,
 }: {
-  mode: RunMode;
-  onChange: (mode: RunMode) => void;
+  mode: RunnerTab;
+  onChange: (mode: RunnerTab) => void;
 }) {
   return (
     <div className="inline-flex items-center rounded-[8px] border border-line bg-surface p-0.5">
       {(
         [
           { value: "single", label: "Single prompt" },
-          { value: "suite", label: "Lab suite" },
-          { value: "bench", label: "Benchmark" },
+          { value: "suite", label: "Starter prompts" },
         ] as const
       ).map((option) => (
         <button
@@ -92,7 +89,6 @@ function SuiteStepRow({ step, index }: { step: SuiteStep; index: number }) {
 
 export function RunnerPane({
   suites,
-  totalSlots,
   run,
   isRunning,
   onStart,
@@ -100,12 +96,9 @@ export function RunnerPane({
   compareEnabled,
   baselineExists,
   onToggleCompare,
-  onExport,
-  exportEnabled,
-  exporting,
   onCopy,
 }: RunnerPaneProps) {
-  const [mode, setMode] = useState<RunMode>("single");
+  const [mode, setMode] = useState<RunnerTab>("single");
   const [suiteId, setSuiteId] = useState<string>("");
   const [prompt, setPrompt] = useState("");
   const [systemPrompt, setSystemPrompt] = useState("");
@@ -113,14 +106,6 @@ export function RunnerPane({
   const [temperatureDraft, setTemperatureDraft] = useState("0.7");
   const [maxTokensDraft, setMaxTokensDraft] = useState("4096");
   const [suiteMaxTokensDraft, setSuiteMaxTokensDraft] = useState("");
-  const [benchPreset, setBenchPreset] = useState<BenchPreset>("calibration");
-  const [benchWarmupDraft, setBenchWarmupDraft] = useState("1");
-  const [benchIterationsDraft, setBenchIterationsDraft] = useState("3");
-  const [benchDecodeTokensDraft, setBenchDecodeTokensDraft] = useState("128");
-  const [benchSeedDraft, setBenchSeedDraft] = useState("42");
-  const [benchConcurrencyDraft, setBenchConcurrencyDraft] = useState("2");
-  const [benchBypassCache, setBenchBypassCache] = useState(true);
-  const [benchInclude32k, setBenchInclude32k] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const followRef = useRef(true);
   const lastRunIdRef = useRef<string | null>(null);
@@ -130,18 +115,17 @@ export function RunnerPane({
   const maxTokensId = useId();
   const suiteSelectId = useId();
   const suiteMaxTokensId = useId();
-  const benchWarmupId = useId();
-  const benchIterId = useId();
-  const benchDecodeId = useId();
-  const benchSeedId = useId();
-  const benchConcId = useId();
-  const benchCacheId = useId();
-  const bench32kId = useId();
-  const benchPresetName = useId();
+
+  const visibleSuites = useMemo(
+    () => suites.filter((suite) => !suite.steps.every((step) => step.kind === "calibration")),
+    [suites],
+  );
 
   useEffect(() => {
-    if (!suiteId && suites.length > 0) setSuiteId(suites[0]?.id ?? "");
-  }, [suiteId, suites]);
+    if (!visibleSuites.some((suite) => suite.id === suiteId)) {
+      setSuiteId(visibleSuites[0]?.id ?? "");
+    }
+  }, [suiteId, visibleSuites]);
 
   useEffect(() => {
     if (run.runId !== lastRunIdRef.current) {
@@ -155,8 +139,8 @@ export function RunnerPane({
     if (followRef.current && run.steps.length > 0) setSelectedIndex(run.currentIndex);
   }, [run.currentIndex, run.runId, run.steps.length]);
 
-  const activeSuite = suites.find((suite) => suite.id === suiteId) ?? suites[0] ?? null;
-  const canRun = !isRunning && (mode === "single" ? prompt.trim().length > 0 : mode === "bench" ? true : Boolean(activeSuite));
+  const activeSuite = visibleSuites.find((suite) => suite.id === suiteId) ?? visibleSuites[0] ?? null;
+  const canRun = !isRunning && (mode === "single" ? prompt.trim().length > 0 : Boolean(activeSuite));
 
   const submit = useCallback((): void => {
     if (!canRun) return;
@@ -173,28 +157,6 @@ export function RunnerPane({
       onStart(request);
       return;
     }
-    if (mode === "bench") {
-      const decodeTokens = Math.round(clamp(Number(benchDecodeTokensDraft) || 128, 16, 4096));
-      const seed = Math.round(clamp(Number(benchSeedDraft) || 42, -1, 2_147_483_647));
-      const warmup = Math.round(clamp(Number(benchWarmupDraft) || 0, 0, 5));
-      const iterations = Math.round(clamp(Number(benchIterationsDraft) || 3, 1, 10));
-      const concurrency = Math.round(clamp(Number(benchConcurrencyDraft) || 2, 2, 16));
-      onStart({
-        mode: "bench",
-        benchPreset,
-        temperature: 0,
-        seed,
-        cachePrompt: !benchBypassCache,
-        ignoreEos: true,
-        decodeTokens,
-        ...(benchPreset === "calibration" ? { warmup, iterations } : {}),
-        ...(benchPreset === "context-sweep"
-          ? { contextSizes: benchInclude32k ? [512, 2048, 8192, 16384, 32768] : [512, 2048, 8192, 16384] }
-          : {}),
-        ...(benchPreset === "concurrency" ? { concurrency } : {}),
-      });
-      return;
-    }
     if (activeSuite) {
       const suiteMax = suiteMaxTokensDraft.trim() ? Number(suiteMaxTokensDraft) : Number.NaN;
       onStart({
@@ -207,14 +169,6 @@ export function RunnerPane({
     }
   }, [
     activeSuite,
-    benchBypassCache,
-    benchConcurrencyDraft,
-    benchDecodeTokensDraft,
-    benchInclude32k,
-    benchIterationsDraft,
-    benchPreset,
-    benchSeedDraft,
-    benchWarmupDraft,
     canRun,
     maxTokensDraft,
     mode,
@@ -259,11 +213,7 @@ export function RunnerPane({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <ModeToggle mode={mode} onChange={setMode} />
           <span className="font-mono text-[0.8125rem] text-ink-faint">
-            {mode === "suite"
-              ? `${activeSuite?.steps.length ?? 0} step sweep`
-              : mode === "bench"
-                ? `${benchPreset} · det. seed`
-                : "single inference"}
+            {mode === "suite" ? `${activeSuite?.steps.length ?? 0} starter prompts` : "single prompt"}
           </span>
         </div>
 
@@ -348,184 +298,20 @@ export function RunnerPane({
               <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
             </div>
           </div>
-        ) : mode === "bench" ? (
-          <div className="card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3.5 py-2">
-              <div className="min-w-0">
-                <h2 className="eyebrow">Standard benchmark</h2>
-                <p className="mt-0.5 text-[0.8125rem] text-ink-muted">
-                  Deterministic latency &amp; throughput calibration (temp 0, ignore EOS).
-                </p>
-              </div>
-              <fieldset className="flex flex-wrap items-center gap-1.5">
-                <legend className="visually-hidden">Benchmark preset</legend>
-                {(
-                  [
-                    { value: "calibration", label: "Calibration" },
-                    { value: "context-sweep", label: "Context sweep" },
-                    { value: "concurrency", label: "Concurrency" },
-                  ] as const
-                ).map((item) => {
-                  const id = `${benchPresetName}-${item.value}`;
-                  const checked = benchPreset === item.value;
-                  return (
-                    <div key={item.value}>
-                      <input
-                        id={id}
-                        type="radio"
-                        name={benchPresetName}
-                        value={item.value}
-                        checked={checked}
-                        onChange={() => setBenchPreset(item.value)}
-                        className="visually-hidden"
-                      />
-                      <label
-                        htmlFor={id}
-                        className={`inline-flex min-h-7 cursor-pointer items-center rounded-[6px] border px-2.5 py-1 font-mono text-[0.75rem] font-medium transition-colors ${
-                          checked
-                            ? "border-moss bg-moss-soft text-moss"
-                            : "border-border-control bg-surface text-ink-muted hover:text-ink"
-                        }`}
-                      >
-                        {item.label}
-                      </label>
-                    </div>
-                  );
-                })}
-              </fieldset>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 px-3.5 py-3">
-              {benchPreset === "calibration" ? (
-                <>
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor={benchWarmupId} className="eyebrow">Warmup</label>
-                    <input
-                      id={benchWarmupId}
-                      type="number"
-                      min={0}
-                      max={5}
-                      value={benchWarmupDraft}
-                      onChange={(e) => setBenchWarmupDraft(e.target.value)}
-                      className="min-h-7 w-14 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
-                    />
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <label htmlFor={benchIterId} className="eyebrow">Iterations</label>
-                    <input
-                      id={benchIterId}
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={benchIterationsDraft}
-                      onChange={(e) => setBenchIterationsDraft(e.target.value)}
-                      className="min-h-7 w-14 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
-                    />
-                  </div>
-                </>
-              ) : null}
-
-              {benchPreset === "context-sweep" ? (
-                <div className="flex items-center gap-2">
-                  <input
-                    id={bench32kId}
-                    type="checkbox"
-                    checked={benchInclude32k}
-                    onChange={(e) => setBenchInclude32k(e.target.checked)}
-                    className="h-4 w-4 accent-moss"
-                  />
-                  <label htmlFor={bench32kId} className="font-mono text-[0.8125rem] text-ink">
-                    Include 32k step (clamped to n_ctx)
-                  </label>
-                </div>
-              ) : null}
-
-              {benchPreset === "concurrency" ? (
-                <div className="flex items-center gap-2">
-                  <label htmlFor={benchConcId} className="eyebrow">Parallel</label>
-                  <input
-                    id={benchConcId}
-                    type="number"
-                    min={2}
-                    max={16}
-                    value={benchConcurrencyDraft}
-                    onChange={(e) => setBenchConcurrencyDraft(e.target.value)}
-                    className="min-h-7 w-14 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
-                  />
-                  {totalSlots !== null && Number(benchConcurrencyDraft) > totalSlots ? (
-                    <span className="font-mono text-[0.75rem] text-ember">
-                      server has {totalSlots} {totalSlots === 1 ? "slot" : "slots"} · measures queueing
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <div className="flex items-center gap-1.5">
-                <label htmlFor={benchDecodeId} className="eyebrow">Decode tok</label>
-                <input
-                  id={benchDecodeId}
-                  type="number"
-                  min={16}
-                  max={4096}
-                  step={32}
-                  value={benchDecodeTokensDraft}
-                  onChange={(e) => setBenchDecodeTokensDraft(e.target.value)}
-                  className="min-h-7 w-20 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <label htmlFor={benchSeedId} className="eyebrow">Seed</label>
-                <input
-                  id={benchSeedId}
-                  type="number"
-                  min={-1}
-                  max={2147483647}
-                  value={benchSeedDraft}
-                  onChange={(e) => setBenchSeedDraft(e.target.value)}
-                  className="min-h-7 w-20 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  id={benchCacheId}
-                  type="checkbox"
-                  checked={benchBypassCache}
-                  onChange={(e) => setBenchBypassCache(e.target.checked)}
-                  className="h-4 w-4 accent-moss"
-                />
-                <label htmlFor={benchCacheId} className="font-mono text-[0.8125rem] text-ink">
-                  Bypass KV cache
-                </label>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
-              <span className="font-mono text-[0.75rem] text-ink-faint">
-                {benchPreset === "calibration"
-                  ? `${benchWarmupDraft || 0} warmup (not saved) + ${benchIterationsDraft || 3} measured iterations`
-                  : benchPreset === "context-sweep"
-                    ? `Sweep: ${benchInclude32k ? "512 → 2k → 8k → 16k → 32k" : "512 → 2k → 8k → 16k"} tokens`
-                    : `${benchConcurrencyDraft || 2} concurrent streams`}
-              </span>
-              <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
-            </div>
-          </div>
         ) : (
           <div className="card overflow-hidden">
             <div className="flex items-center justify-between gap-3 border-b border-line-soft px-3.5 py-2">
               <div className="min-w-0">
-                <h2 className="eyebrow">Lab suite</h2>
+                <h2 className="eyebrow">Starter prompts</h2>
                 <div className="mt-0.5 truncate font-mono text-[0.875rem] font-medium text-ink">
-                  {activeSuite ? activeSuite.name : "No suite found"}
+                  {activeSuite ? activeSuite.name : "No starter prompts found"}
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {suites.length > 1 ? (
+                {visibleSuites.length > 1 ? (
                   <>
                     <label htmlFor={suiteSelectId} className="visually-hidden">
-                      Select lab suite
+                      Select starter prompt pack
                     </label>
                     <select
                       id={suiteSelectId}
@@ -533,7 +319,7 @@ export function RunnerPane({
                       onChange={(event) => setSuiteId(event.target.value)}
                       className="min-h-7 rounded-[4px] border border-border-control bg-surface px-2 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                     >
-                      {suites.map((suite) => (
+                      {visibleSuites.map((suite) => (
                         <option key={suite.id} value={suite.id}>
                           {suite.name} ({suite.steps.length} steps)
                         </option>
@@ -552,7 +338,7 @@ export function RunnerPane({
               </div>
             ) : (
               <div className="px-3.5 py-4 text-[0.875rem] leading-5 text-ink-muted">
-                No lab suites loaded. Add a JSON file with 3–5 steps to <code className="font-mono text-[0.8125rem]">suites/</code>.
+                No starter prompts loaded. Add a JSON file with 3–5 steps to <code className="font-mono text-[0.8125rem]">suites/</code>.
               </div>
             )}
             {activeSuite?.description ? (
@@ -572,10 +358,10 @@ export function RunnerPane({
                   min={1}
                   max={32768}
                   step={64}
-                  placeholder="suite"
+                  placeholder="default"
                   value={suiteMaxTokensDraft}
                   onChange={(event) => setSuiteMaxTokensDraft(event.target.value)}
-                  className="min-h-7 w-20 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
+                  className="min-h-7 w-24 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
                 />
               </div>
               <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
@@ -599,10 +385,6 @@ export function RunnerPane({
           >
             <PinIcon />
             Compare baseline
-          </Button>
-          <Button onClick={onExport} disabled={!exportEnabled || isRunning || exporting}>
-            <DownloadIcon />
-            {exporting ? "Exporting…" : "Export lab card"}
           </Button>
           <span className="ml-auto hidden font-mono text-[0.8125rem] text-ink-faint sm:inline" aria-live="polite">
             {statusText}

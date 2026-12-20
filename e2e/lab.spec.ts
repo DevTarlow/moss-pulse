@@ -42,10 +42,24 @@ test("streams a single prompt, separates thinking, and saves the run", async ({ 
   await expect.poll(() => runCount(page)).toBeGreaterThan(before);
 });
 
-test("runs the core lab suite across its three prompts", async ({ page }) => {
+test("shows a calm surface without benchmark clutter and displays the caveat", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Lab suite", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Single prompt", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Starter prompts", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Benchmark", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export lab card", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Calibration summary", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("TPOT", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("Speeds and memory vary with quantization, context size, background apps, and driver versions."),
+  ).toBeVisible();
+});
+
+test("runs the starter prompts across all three steps", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Starter prompts", exact: true }).click();
   await expect(page.getByText("Core Lab v1", { exact: true })).toBeVisible();
+  await expect(page.getByText("Context Scaling Sweep v1")).toHaveCount(0);
   await expect(page.getByText("Python CLI codegen", { exact: true })).toBeVisible();
   await expect(page.getByText("Reasoning trap", { exact: true })).toBeVisible();
   await expect(page.getByText("Strict JSON tool call", { exact: true })).toBeVisible();
@@ -67,16 +81,6 @@ test("runs the core lab suite across its three prompts", async ({ page }) => {
   await page.locator('button[title="Strict JSON tool call"]').click();
   await expect(page.getByText(/"name": "create_ticket"/)).toBeVisible();
   await expect(page.getByText("valid JSON", { exact: true })).toBeVisible();
-
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export lab card" }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^moss-pulse-lab-core-lab-v1-\d{8}-\d{4}\.png$/);
-  const clipboard = await page.evaluate(async () => navigator.clipboard.readText());
-  expect(clipboard).toContain("core-lab-v1");
-  expect(clipboard).toContain("Python CLI codegen");
-  expect(clipboard).toContain("Reasoning trap");
-  expect(clipboard).toContain("Strict JSON tool call");
 });
 
 test("surfaces token-limit truncation cleanly without misattributing output tokens", async ({ page }) => {
@@ -93,9 +97,9 @@ test("surfaces token-limit truncation cleanly without misattributing output toke
   await expect(page.getByText("8 think · 0 out", { exact: true }).first()).toBeVisible();
 });
 
-test("overrides suite max tokens from the lab suite panel", async ({ page }) => {
+test("overrides suite max tokens from the starter prompts panel", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Lab suite", exact: true }).click();
+  await page.getByRole("button", { name: "Starter prompts", exact: true }).click();
   await page.getByLabel("Suite max tokens override").fill("12");
   await page.getByRole("button", { name: "Run", exact: true }).click();
 
@@ -104,9 +108,9 @@ test("overrides suite max tokens from the lab suite panel", async ({ page }) => 
   await expect(page.getByText(/12-token limit was reached while the model was still reasoning/)).toBeVisible();
 });
 
-test("stops a running suite cleanly", async ({ page }) => {
+test("stops a running starter prompts run cleanly", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Lab suite", exact: true }).click();
+  await page.getByRole("button", { name: "Starter prompts", exact: true }).click();
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByText("step 1 / 3", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Stop", exact: true }).click();
@@ -114,23 +118,19 @@ test("stops a running suite cleanly", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 });
 
-test("exports a markdown table and a high-DPI PNG lab card", async ({ page }) => {
+test("saves an inline note on a run and persists across reload", async ({ page }) => {
   await page.goto("/");
-  await page.getByPlaceholder(PROMPT_PLACEHOLDER).fill("Explain the lab scanner freeze.");
-  await page.getByLabel("Max tokens").fill("160");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("complete", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await page.getByRole("tab", { name: /Run history/ }).click();
+  const noteInput = page.locator("table tbody tr").first().locator('input[type="text"]');
+  await expect(noteInput).toBeVisible();
 
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export lab card" }).click();
-  const download = await downloadPromise;
-  expect(download.suggestedFilename()).toMatch(/^moss-pulse-lab-single-\d{8}-\d{4}\.png$/);
-  await download.saveAs("screenshots/lab-card.png");
+  await noteInput.fill("Felt snappy on Q4_K_M");
+  await noteInput.press("Enter");
+  await expect(noteInput).toHaveValue("Felt snappy on Q4_K_M");
 
-  const clipboard = await page.evaluate(async () => navigator.clipboard.readText());
-  expect(clipboard).toContain("Moss Pulse — Lab Card");
-  expect(clipboard).toContain("| Step | Prompt eval tok/s | Decode tok/s | TTFT s | Thinking | Output |");
-  expect(clipboard).toContain("mossaistudio.com/lab/");
+  await page.reload();
+  await page.getByRole("tab", { name: /Run history/ }).click();
+  await expect(page.locator("table tbody tr").first().locator('input[type="text"]')).toHaveValue("Felt snappy on Q4_K_M");
 });
 
 test("pins a baseline, overlays the ghost pulse, and sorts history", async ({ page }) => {
@@ -215,22 +215,4 @@ test("supports keyboard tab navigation and mobile viewport without overflow", as
   await expect(historyTab).toBeFocused();
   await historyTab.press("ArrowLeft");
   await expect(logsTab).toHaveAttribute("aria-selected", "true");
-});
-
-test("runs calibration benchmark with warmup, iterations, and summary stats", async ({ page }) => {
-  const before = await runCount(page);
-  await page.goto("/");
-  await page.getByRole("button", { name: "Benchmark", exact: true }).click();
-  await expect(page.getByText("Standard benchmark", { exact: true })).toBeVisible();
-  await page.getByLabel("Warmup").fill("1");
-  await page.getByLabel("Iterations").fill("2");
-  await page.getByLabel("Decode tok", { exact: true }).fill("16");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-
-  await expect(page.getByText("complete", { exact: true })).toBeVisible({ timeout: 45_000 });
-  await expect(page.getByText("Calibration summary", { exact: true })).toBeVisible();
-  await expect(page.getByText("1 warmup · 2 runs", { exact: true })).toBeVisible();
-  await expect(page.getByText("TPOT", { exact: true })).toBeVisible();
-
-  await expect.poll(() => runCount(page)).toBe(before + 2);
 });

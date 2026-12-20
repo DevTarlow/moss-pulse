@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const LIVE_URL = process.env.MOSS_PULSE_LIVE_URL;
 const PROMPT_PLACEHOLDER = "Ask the local model something precise…";
 
-test.describe("live llama-server bench", () => {
+test.describe("live llama-server run", () => {
   test.skip(!LIVE_URL, "Set MOSS_PULSE_LIVE_URL to run against a live Moss Pulse + llama-server.");
   test.describe.configure({ mode: "serial" });
 
@@ -28,7 +28,7 @@ test.describe("live llama-server bench", () => {
     await page.goto("/");
     await expect(page.getByText("Online", { exact: true })).toBeVisible({ timeout: 20_000 });
 
-    await page.getByRole("button", { name: "Lab suite", exact: true }).click();
+    await page.getByRole("button", { name: "Starter prompts", exact: true }).click();
     await expect(page.getByText("Core Lab v1", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Run", exact: true }).click();
 

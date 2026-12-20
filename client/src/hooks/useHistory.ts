@@ -50,6 +50,14 @@ export function useHistory() {
     setBaselineRunId(null);
   }, []);
 
+  const updateNote = useCallback(async (runId: string, note: string | null): Promise<RunRow> => {
+    const response = await apiSend<{ run: RunRow }>(`/api/runs/${encodeURIComponent(runId)}`, "PATCH", { note });
+    const updated = response.run;
+    setRuns((current) => current.map((row) => (row.id === updated.id ? updated : row)));
+    setBaselineRun((current) => (current?.id === updated.id ? updated : current));
+    return updated;
+  }, []);
+
   const changeSort = useCallback((next: RunHistorySort): void => {
     setSort((current) => {
       if (current === next) {
@@ -72,6 +80,7 @@ export function useHistory() {
     refresh,
     pin,
     unpin,
+    updateNote,
     changeSort,
   };
 }

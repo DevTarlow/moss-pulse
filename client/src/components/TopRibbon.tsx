@@ -113,9 +113,8 @@ export function Header({ baseUrl, modelProps, checking, onSaveBaseUrl, onRefresh
   );
 }
 
-function ModelZone({ modelProps, frame }: { modelProps: ModelProps | null; frame: TelemetryFrame | null }) {
+function ModelZone({ modelProps }: { modelProps: ModelProps | null }) {
   const model = modelProps?.model ?? null;
-  const engine = frame?.engine?.available ? frame.engine : null;
   const isRemote = modelProps?.hostLocality === "remote";
   return (
     <div className="flex min-w-0 flex-col justify-center gap-1.5 px-5 py-3.5 sm:px-6">
@@ -154,25 +153,6 @@ function ModelZone({ modelProps, frame }: { modelProps: ModelProps | null; frame
               </>
             ) : null}
           </div>
-          {engine ? (
-            <div className="flex flex-wrap items-center gap-x-2 font-mono text-[0.75rem] text-ink-faint">
-              <span>
-                slots {engine.slotsBusy ?? 0}/{engine.slotsTotal ?? model.totalSlots ?? "?"}
-              </span>
-              {engine.kvCacheHitRatio !== null ? (
-                <>
-                  <span aria-hidden="true" className="text-line-strong">·</span>
-                  <span>kv hit {Math.round(engine.kvCacheHitRatio * 100)}%</span>
-                </>
-              ) : null}
-              {engine.requestsDeferred !== null && engine.requestsDeferred > 0 ? (
-                <>
-                  <span aria-hidden="true" className="text-line-strong">·</span>
-                  <span className="text-ember">deferred {engine.requestsDeferred}</span>
-                </>
-              ) : null}
-            </div>
-          ) : null}
         </>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
@@ -329,7 +309,7 @@ export function TopRibbon({
   return (
     <section aria-label="Hardware and model status" className="grid border-b border-line bg-canvas/80 lg:grid-cols-[1.05fr_1.6fr_1fr]">
       <div className="min-w-0 lg:border-r lg:border-line">
-        <ModelZone modelProps={modelProps} frame={telemetry} />
+        <ModelZone modelProps={modelProps} />
       </div>
       <div className="min-w-0 border-t border-line lg:border-t-0 lg:border-r">
         <GpuZone frame={telemetry} status={telemetryStatus} />

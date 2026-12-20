@@ -43,6 +43,7 @@ export interface InsertRunInput {
   totalSlots?: number | null;
   validationPassed?: boolean | null;
   statsJson?: StepBenchmarkStats | null;
+  note?: string | null;
 }
 
 export interface ListRunsOptions {
@@ -86,6 +87,7 @@ interface DbRunRow {
   total_slots: number | null;
   validation_passed: number | null;
   stats_json: string | null;
+  note: string | null;
 }
 
 const SORT_COLUMNS: Record<RunHistorySort, string> = {
@@ -177,6 +179,7 @@ function toRunRow(row: DbRunRow): RunRow {
     totalSlots: row.total_slots ?? null,
     validationPassed: row.validation_passed === null ? null : row.validation_passed === 1,
     statsJson: parseStats(row.stats_json),
+    note: row.note ?? null,
   };
 }
 
@@ -224,6 +227,10 @@ const SCHEMA_V2_COLUMNS = [
   "ALTER TABLE runs ADD COLUMN stats_json TEXT",
 ];
 
+const SCHEMA_V3_COLUMNS = [
+  "ALTER TABLE runs ADD COLUMN note TEXT",
+];
+
 export class RunsDatabase {
   private readonly db: Database.Database;
   readonly filePath: string;
@@ -252,14 +259,14 @@ export class RunsDatabase {
     const existing = new Set(
       (this.db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>).map((col) => col.name),
     );
-    for (const sql of SCHEMA_V2_COLUMNS) {
+    for (const sql of [...SCHEMA_V2_COLUMNS, ...SCHEMA_V3_COLUMNS]) {
       const match = /ADD COLUMN (\S+)/.exec(sql);
       if (match?.[1] && !existing.has(match[1])) {
         this.db.exec(sql);
       }
     }
-    if (version < 2) {
-      this.db.pragma("user_version = 2");
+    if (version < 3) {
+      this.db.pragma("user_version = 3");
     }
   }
 
@@ -299,6 +306,7 @@ export class RunsDatabase {
       totalSlots: input.totalSlots ?? null,
       validationPassed: input.validationPassed ?? null,
       statsJson: input.statsJson ?? null,
+      note: input.note ?? null,
     };
 
     this.db
@@ -310,7 +318,7 @@ export class RunsDatabase {
           run_mode, base_url, host_locality, system_fingerprint,
           temperature, seed, cache_prompt, cached_tokens, prompt_tokens,
           tpot_ms, itl_p50_ms, itl_p95_ms, itl_p99_ms, network_overhead_ms,
-          total_slots, validation_passed, stats_json
+          total_slots, validation_passed, stats_json, note
         ) VALUES (
           @id, @createdAt, @suiteName, @promptLabel, @modelName, @quant, @ctxSize, @gpuName,
           @ttftMs, @promptTps, @decodeTps, @thinkingTokens, @outputTokens,
@@ -318,7 +326,7 @@ export class RunsDatabase {
           @runMode, @baseUrl, @hostLocality, @systemFingerprint,
           @temperature, @seed, @cachePrompt, @cachedTokens, @promptTokens,
           @tpotMs, @itlP50Ms, @itlP95Ms, @itlP99Ms, @networkOverheadMs,
-          @totalSlots, @validationPassed, @statsJson
+          @totalSlots, @validationPassed, @statsJson, @note
         )`,
       )
       .run({
@@ -356,6 +364,7 @@ export class RunsDatabase {
         totalSlots: row.totalSlots,
         validationPassed: row.validationPassed === null ? null : row.validationPassed ? 1 : 0,
         statsJson: row.statsJson ? JSON.stringify(row.statsJson) : null,
+        note: row.note ?? null,
       });
 
     return row;
@@ -384,6 +393,12 @@ export class RunsDatabase {
     this.db
       .prepare("UPDATE runs SET stats_json = ? WHERE id = ?")
       .run(JSON.stringify(stats), id);
+  }
+
+  updateRunNote(id: string, note: string | null): RunRow | null {
+    const result = this.db.prepare("UPDATE runs SET note = ? WHERE id = ?").run(note, id);
+    if (result.changes === 0) return null;
+    return this.getRun(id);
   }
 
   count(): number {

@@ -153,6 +153,20 @@ export function parseSettingsPatch(body: unknown, allowRemote: boolean): Setting
   return patch;
 }
 
+export const MAX_RUN_NOTE_LENGTH = 280;
+
+export function parseRunNote(body: unknown): { note: string | null } {
+  if (!isRecord(body)) throw new HttpError(400, "invalid_request", "Request body must be a JSON object.");
+  const raw = body.note;
+  if (raw === null || raw === undefined) return { note: null };
+  if (typeof raw !== "string") throw new HttpError(400, "invalid_request", "note must be a string or null.");
+  const normalized = raw.replace(/\s+/g, " ").trim();
+  if (normalized.length > MAX_RUN_NOTE_LENGTH) {
+    throw new HttpError(400, "invalid_request", `note must be at most ${MAX_RUN_NOTE_LENGTH} characters.`);
+  }
+  return { note: normalized.length > 0 ? normalized : null };
+}
+
 export function parseHistoryQuery(query: unknown): { sort: "decode_tps" | "prompt_tps" | "ttft_ms" | "peak_vram_mb" | "created_at"; direction: "asc" | "desc"; limit: number } {
   const record = isRecord(query) ? query : {};
   const rawSort = typeof record.sort === "string" ? record.sort : "created_at";

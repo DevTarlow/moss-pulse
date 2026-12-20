@@ -1,33 +1,36 @@
 # Moss Pulse
 
-**Local inference telemetry & lab bench for `llama.cpp`.**
+**A lightweight local run checker and notes tool for `llama.cpp`.**
 
-Moss Pulse is a small, local-first instrument for a `llama-server` on Linux. It
-reads the machine while the model works: GPU utilization, VRAM, power and
-temperature from `nvidia-smi`; CPU, RAM and swap from `/proc`; then exact prompt
-eval and decode throughput from llama.cpp's own timings. Prompts and repeatable
-lab suites stream into a calm reading surface, every completed step is written
-to SQLite, and any past run can be pinned as a ghost baseline for comparison.
+Moss Pulse is a small, local-first helper for seeing what fits and feels snappy
+on your own hardware with `llama-server` on Linux. It watches GPU utilization,
+VRAM, power and temperature from `nvidia-smi`; CPU, RAM and swap from `/proc`;
+and prompt eval and decode speeds from llama.cpp's own timings. Prompts and an
+optional set of starter prompts stream into a calm reading view, every completed
+run is saved to SQLite with an optional one-line note, and any past run can be
+pinned as a dashed baseline overlay.
 
-![Moss Pulse idle instrument](screenshots/pulse-idle.png)
+Speeds and memory usage depend on quantization, context size, background apps,
+and driver versions—treat the numbers as rough notes for your own setup rather
+than authoritative benchmarks.
+
+![Moss Pulse idle view](screenshots/pulse-idle.png)
 
 ---
 
 ## What it does
 
-- **Model auto-discovery & engine telemetry** from `/props`, `/v1/models`, `/slots`, and Prometheus `/metrics` — filename, quantization, context size, parameter count, active/deferred slots, KV-cache hit ratio, chat-template family and tool support.
-- **Streaming inference with exact timings** — `<think>` blocks (and `reasoning_content` deltas) are separated into a collapsible reasoning card; TTFT, client inter-token latency percentiles (`ITL p50/p95/p99`), `TPOT` (`ms/tok`), network overhead, and `cache_n` (KV-cache hits) are captured alongside llama.cpp's `prompt_per_second` / `predicted_per_second`.
-- **Remote-aware hardware telemetry** from one persistent `nvidia-smi` process plus `/proc/stat` and `/proc/meminfo`, sampled every 500 ms over SSE. CPU-only machines get an honest fallback, and non-loopback targets (with `MOSS_PULSE_ALLOW_REMOTE=1`) clearly separate local-host GPU/CPU sensors from the remote inference engine.
-- **Repeatable lab & calibration suites** (`suites/core-lab-v1.json` for Python CLI generation, verified reasoning trap, and strict tool-call schema validation; `suites/bench-sweep-v1.json` for `llama-bench`-style `pp512`–`pp16384` + `tg128` context scaling).
-- **Standard Benchmark Mode** — run deterministic calibration sweeps (excluded warmup + N measured iterations with `p50`, `mean ± σ`, `p95`, and `CV %`), context-length scaling sweeps, or multi-slot concurrency checks with `cache_prompt=false` and fixed `seed`.
-- **A custom SVG pulse** — 60 fps polyline with a sage gradient fill and an
+- **Model auto-discovery** from `/props` and `/v1/models` — filename, quantization, context size, parameter count, chat-template family and tool support.
+- **Streaming runs with reasoning separation** — `<think>` blocks (and `reasoning_content` deltas) go into a collapsible reasoning card alongside TTFT and llama.cpp's `prompt_per_second` / `predicted_per_second`.
+- **Hardware readout** from one persistent `nvidia-smi` process plus `/proc/stat` and `/proc/meminfo`, sampled every 500 ms over SSE. CPU-only machines get an honest fallback, and non-loopback targets (with `MOSS_PULSE_ALLOW_REMOTE=1`) clearly separate local-host GPU/CPU sensors from the remote server.
+- **Optional starter prompts** (`suites/core-lab-v1.json`) — three quick prompts covering Python CLI generation, a logic puzzle, and a JSON tool-call check.
+- **A custom SVG pulse** — live polyline with a sage gradient fill and an
   optional dashed ghost overlay from a pinned baseline.
-- **SQLite lab notebook** — WAL-mode `runs` table, sortable by decode speed,
-  prompt speed, TTFT or peak VRAM; pin any row as the comparison baseline.
+- **SQLite run history & notes** — WAL-mode `runs` table, sortable by decode
+  speed, prompt speed, TTFT or peak VRAM, with an inline one-line note per run
+  and baseline pinning.
 - **`llama-server` logs** — live `journalctl` tail or a configurable log file,
   right inside the drawer.
-- **Export Lab Card** — copies a GitHub-flavored Markdown table and downloads a
-  2× high-DPI PNG summary card in the Moss AI Studio palette.
 
 No cloud calls, no analytics, no remote fonts, no charting libraries.
 
@@ -117,26 +120,33 @@ npm start         # Fastify serves the built UI on http://127.0.0.1:4173
 `npm start` serves the built bundle directly from Fastify on `:4173`. Both bind
 loopback only.
 
-## The instrument
+## Layout
 
 **Top ribbon.** Model badge with quantization, context size, chat-template family
 and tool support; editable server URL and connection pill; GPU strip (utilization,
 VRAM, power, temperature) with thin sage bars that turn terracotta above 80 °C or
 95 % VRAM; system strip (CPU %, RAM, swap).
 
-**Runner (left).** Switch between **Single prompt**, **Lab suite**, and **Benchmark**. Lab suites list their steps, kinds, sampling temperatures and token caps, with an optional **Max tokens** override; **Benchmark** runs deterministic calibration sweeps (warmup + N iterations with `p50 / σ / CV %`), context-length scaling sweeps (`512` to `32k` clamped to `n_ctx`), or parallel concurrency checks with `cache_prompt=false` and fixed `seed`. Streaming output separates the muted reasoning card from the final response, renders fenced code blocks (pure-JSON and OpenAI `tool_calls` outputs are pretty-printed), shows `expect` validation chips, and flags token-limit truncations (`finish_reason: length`) without collapsing the reasoning trace. `Run` is also `⌘/Ctrl+Enter`; `Esc` stops a running bench.
+**Runner (left).** Switch between **Single prompt** and **Starter prompts**.
+Starter prompts list the three steps in `suites/core-lab-v1.json` with an
+optional **Max tokens** override (calibration-only suites like
+`suites/bench-sweep-v1.json` are hidden from the UI picker). Streaming output
+separates the muted reasoning card from the final response, renders fenced code
+blocks (pure-JSON and OpenAI `tool_calls` outputs are pretty-printed), shows
+validation chips, and flags token-limit truncations (`finish_reason: length`)
+without collapsing the reasoning trace. `Run` is also `⌘/Ctrl+Enter`; `Esc`
+stops a live run.
 
-**Pulse (right).** Large monospace decode (`tg`) readout, prompt eval (`pp`), TTFT, total tokens split by thinking/output, elapsed time, plus `TPOT`, `ITL p50/p95`, KV-cache hit count, overhead/efficiency (`tok/s/W`), calibration summary statistics, the live pulse sparkline, peak envelope, and the pinned baseline chip (with provenance mismatch flags if model, quant, context, or host differ).
+**Pulse (right).** Large monospace **Decode (`tok/s`)**, **Prompt eval (`tok/s`)**,
+**TTFT**, **Total tokens / Elapsed**, the live **Pulse** sparkline, **Peak
+envelope** (VRAM/Power/Temp), and the pinned baseline chip (with mismatch flags
+if model, quant, context, or host differ), plus a quiet note on hardware variance.
 
 **Drawer (bottom).** Tab 1 tails server logs (journal unit or file path, retry,
 follow, clear). Tab 2 is the SQLite run history — sort by TG, PP, TTFT, VRAM or
-time, and pin any row as the baseline. Pinned rows are highlighted and their
-throughput series becomes the dashed ghost on the pulse.
-
-**Lab card export.** `Export lab card` copies a Markdown table (ready for
-`mossaistudio.com/lab/`) to the clipboard and downloads
-`moss-pulse-lab-<suite>-<timestamp>.png`, a 2400 px-wide cream summary card with
-the headline metrics, pulse trace, per-step table and peak envelope.
+time, add a one-line note to any saved run, and pin any row as the baseline.
+Pinned rows are highlighted and their throughput series becomes the dashed ghost
+on the pulse.
 
 ## Data & privacy
 
@@ -152,7 +162,7 @@ only network traffic is the HTTP/SSE conversation with the configured
 (`169.254.0.0/16`, `fe80::/10`) and cloud metadata endpoints are always
 refused, so the URL setting can't be aimed at an instance-metadata service.
 
-Delete `data/` to start a fresh notebook.
+Delete `data/` to start fresh.
 
 ## API
 
@@ -167,6 +177,7 @@ Delete `data/` to start a fresh notebook.
 | `POST /api/run/:id/stop` | abort a live run |
 | `GET /api/runs?sort=&dir=&limit=` | run history (whitelisted sort columns) |
 | `GET /api/runs/:id` | one run |
+| `PATCH /api/runs/:id` | save or clear a one-line note on a run |
 | `GET/POST/DELETE /api/baseline` | read, pin or clear the comparison baseline |
 | `GET /api/suites` | validated lab suites + loader warnings |
 | `GET/PUT /api/settings` | persisted app settings |
@@ -202,7 +213,7 @@ suites/          JSON lab suites (core-lab-v1.json ships by default)
 scripts/         dev / demo / mock llama-server / e2e harness
 tests/           Vitest unit + integration tests
 e2e/             Playwright end-to-end and screenshot specs
-screenshots/     captured instrument screens and an exported lab card (demo videos are hosted as release assets)
+screenshots/     captured app screens (demo videos are hosted as release assets)
 ```
 
 The UI uses Inter for labels, Playfair Display for the Moss Pulse title and
@@ -213,7 +224,7 @@ fetched from a CDN.
 
 ```bash
 npm run typecheck    # server (NodeNext), client (bundler), tests — all noEmit
-npm test             # 51 Vitest tests: parsers, splitter, expect, DB, settings, stream, runner, routes
+npm test             # 63 Vitest tests: parsers, splitter, expect, DB, settings, stream, runner, routes
 npm run test:e2e     # build + Playwright: 13 tests against a mock llama-server
 npm run test:e2e:live # Playwright live smoke test against http://127.0.0.1:4173 (or MOSS_PULSE_LIVE_URL)
 npm run verify       # typecheck + tests + build + Playwright
@@ -221,11 +232,11 @@ npm run verify       # typecheck + tests + build + Playwright
 
 The Playwright suite starts its own app (`:4175`) and mock `llama-server`
 (`:18080`), then verifies the ribbon, single-prompt thinking split, the 3-step
-suite, stop handling, Markdown clipboard + PNG download, baseline ghost overlay,
-history sorting, log tail, offline→online recovery, and mobile/keyboard navigation. It also writes
-`screenshots/pulse-*.png` and `screenshots/lab-card.png`. One test drops the
-telemetry SSE connection and checks that the UI reconnects and refills the GPU
-strip.
+starter prompts run, stop handling, trimmed UI surface, baseline ghost overlay,
+history sorting and inline notes, log tail, offline→online recovery, and
+mobile/keyboard navigation. It also writes `screenshots/pulse-*.png`. One test
+drops the telemetry SSE connection and checks that the UI reconnects and refills
+the GPU strip.
 
 CI runs `npm run verify` on every push and pull request (GitHub Actions, bundled
 Chromium, mock `llama-server`). Live runs stay opt-in through
@@ -237,8 +248,8 @@ Playwright's downloaded Chromium instead.
 
 ### Verified on this machine
 
-- `tsc` for all three projects, 51 Vitest tests, production build: pass.
-- 13 Playwright tests against the mock server: pass (screenshots included).
+- `tsc` for all three projects, 63 Vitest tests, production build: pass.
+- 14 Playwright tests against the mock server: pass (screenshots included).
 - A real `llama-server` (llama.cpp `b12965`, MiniCPM5-15B Q4_K_M, 32k context) on
   `http://127.0.0.1:8080` was discovered automatically; a streaming prompt run
   captured TTFT and snapped decode/prompt speeds to the server `timings`, then
@@ -277,19 +288,11 @@ tokens into one delta will shift the thinking/output boundary slightly.
 is no `status` column in the specified `runs` schema. Partial output remains on
 screen until the next run.
 
-**Export after a reload.** The lab card is built from the current session's run
-summary and its full step table. After a page reload there is no in-session
-summary, so export falls back to the newest saved run in history (a single step).
-
-**Clipboard blocked.** The export falls back to a hidden textarea copy, but some
-browsers still block programmatic clipboard access outside a user gesture. The
-PNG download continues regardless.
-
 ## Limits & non-goals
 
 Linux-only telemetry, a single displayed GPU (multi-GPU rows are parsed but the
 first GPU is shown), no model downloads or file management, no conversation
-history beyond the run notebook, no authentication, no remote-server mode by
+history beyond the run history table, no authentication, no remote-server mode by
 default, no in-app suite editor (edit JSON in `suites/`; invalid files are
 excluded with a warning), and no persistence of aborted runs.
 

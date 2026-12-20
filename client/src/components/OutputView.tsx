@@ -286,9 +286,9 @@ export function OutputView({
           </>
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-            <span className="font-display text-[1.125rem] text-ink">The bench is quiet.</span>
+            <span className="font-display text-[1.125rem] text-ink">Ready when you are.</span>
             <p className="max-w-[330px] text-[0.875rem] leading-5 text-ink-muted">
-              Write a prompt or pick the lab suite, then run it. Reasoning blocks open above the final answer.
+              Write a prompt or try the starter prompts, then run it. Reasoning blocks open above the final answer.
             </p>
           </div>
         )}

@@ -151,6 +151,28 @@ describe("HTTP + SSE surface", () => {
     const unpin = await requestJson<BaselineResponse>("/api/baseline", { method: "DELETE" });
     expect(unpin.status).toBe(200);
     expect(unpin.body.run).toBeNull();
+
+    const noted = await requestJson<{ run: RunRow }>(`/api/runs/${saved?.row.id}`, jsonInit({ note: "  snappy   feel \n ok  " }, "PATCH"));
+    expect(noted.status).toBe(200);
+    expect(noted.body.run.note).toBe("snappy feel ok");
+
+    const tooLong = await requestJson<{ error: { code: string } }>(
+      `/api/runs/${saved?.row.id}`,
+      jsonInit({ note: "x".repeat(281) }, "PATCH"),
+    );
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.code).toBe("invalid_request");
+
+    const cleared = await requestJson<{ run: RunRow }>(`/api/runs/${saved?.row.id}`, jsonInit({ note: "   " }, "PATCH"));
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.run.note).toBeNull();
+
+    const missingRun = await requestJson<{ error: { code: string } }>(
+      "/api/runs/does-not-exist",
+      jsonInit({ note: "hi" }, "PATCH"),
+    );
+    expect(missingRun.status).toBe(404);
+    expect(missingRun.body.error.code).toBe("run_not_found");
   });
 
   it("rejects invalid requests and unknown suites", async () => {

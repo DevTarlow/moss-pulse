@@ -36,7 +36,7 @@ export interface PreparedStep {
   kind: SuiteStepKind;
   prompt: string;
   systemPrompt: string | null;
-  temperature: number;
+  temperature?: number;
   maxTokens: number;
   seed?: number;
   cachePrompt?: boolean;
@@ -407,7 +407,11 @@ export class RunManager {
             cleanSystemPrompt(step.systemPrompt) ??
             cleanSystemPrompt(request.systemPrompt) ??
             cleanSystemPrompt(suite.systemPrompt),
-          temperature: step.temperature ?? request.temperature ?? DEFAULT_TEMPERATURE,
+          ...(step.temperature !== undefined
+            ? { temperature: step.temperature }
+            : request.temperature !== undefined
+              ? { temperature: request.temperature }
+              : {}),
           maxTokens,
           ...(step.seed !== undefined ? { seed: step.seed } : request.seed !== undefined ? { seed: request.seed } : {}),
           ...(step.cachePrompt !== undefined
@@ -639,7 +643,7 @@ export class RunManager {
           baseUrl: prepared.baseUrl,
           model: prepared.model.id ?? prepared.model.name,
           messages: this.buildMessages(step),
-          temperature: step.temperature,
+          ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),
           maxTokens: step.maxTokens,
           ...(step.seed !== undefined ? { seed: step.seed } : {}),
           ...(step.cachePrompt !== undefined ? { cachePrompt: step.cachePrompt } : {}),
@@ -707,7 +711,7 @@ export class RunManager {
         baseUrl: prepared.baseUrl,
         hostLocality: prepared.hostLocality,
         systemFingerprint: result.systemFingerprint ?? prepared.model.systemFingerprint ?? null,
-        temperature: step.temperature,
+        temperature: step.temperature ?? null,
         seed: step.seed ?? null,
         cachePrompt: step.cachePrompt ?? null,
         cachedTokens: metrics.cachedPromptTokens ?? null,
@@ -785,7 +789,7 @@ export class RunManager {
           baseUrl: prepared.baseUrl,
           model: prepared.model.id ?? prepared.model.name,
           messages,
-          temperature: step.temperature,
+          ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),
           maxTokens: step.maxTokens,
           ...(step.seed !== undefined ? { seed: step.seed + slotIdx } : {}),
           ...(step.cachePrompt !== undefined ? { cachePrompt: step.cachePrompt } : {}),

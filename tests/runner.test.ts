@@ -111,6 +111,20 @@ describe("RunManager", () => {
     db.close();
   });
 
+  it("omits temperature for starter prompts so llama-server defaults apply", async () => {
+    const { fake, runner, db } = await setup();
+    const prepared = await runner.prepare({ mode: "suite", suiteId: "core-lab-v1" });
+    await runner.run(prepared, () => undefined);
+
+    expect(fake.requests).toHaveLength(3);
+    for (const req of fake.requests) {
+      expect(req).not.toHaveProperty("temperature");
+    }
+    const rows = db.listRuns({ sort: "created_at", direction: "asc", limit: 10 });
+    expect(rows.map((row) => row.temperature)).toEqual([null, null, null]);
+    db.close();
+  });
+
   it("rejects preparation when llama-server is offline", async () => {
     const fake = await startFakeLlama();
     servers.push(fake);

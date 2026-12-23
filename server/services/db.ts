@@ -8,6 +8,7 @@ import type {
   RunMode,
   RunRow,
   StepBenchmarkStats,
+  TargetMode,
 } from "../../shared/types.js";
 
 export interface InsertRunInput {
@@ -27,6 +28,7 @@ export interface InsertRunInput {
   peakTempC: number | null;
   sparkline: number[];
   runMode?: RunMode;
+  targetMode?: TargetMode;
   baseUrl?: string | null;
   hostLocality?: HostLocality | null;
   systemFingerprint?: string | null;
@@ -71,6 +73,7 @@ interface DbRunRow {
   peak_temp_c: number | null;
   sparkline_json: string;
   run_mode: string | null;
+  target_mode: string | null;
   base_url: string | null;
   host_locality: string | null;
   system_fingerprint: string | null;
@@ -163,6 +166,7 @@ function toRunRow(row: DbRunRow): RunRow {
     peakTempC: row.peak_temp_c,
     sparkline: parseSparkline(row.sparkline_json),
     runMode: row.run_mode === "suite" || row.run_mode === "bench" ? row.run_mode : "single",
+    targetMode: row.target_mode === "remote" ? "remote" : "local",
     baseUrl: row.base_url ?? null,
     hostLocality: row.host_locality === "remote" ? "remote" : row.host_locality === "local" ? "local" : null,
     systemFingerprint: row.system_fingerprint ?? null,
@@ -231,6 +235,10 @@ const SCHEMA_V3_COLUMNS = [
   "ALTER TABLE runs ADD COLUMN note TEXT",
 ];
 
+const SCHEMA_V4_COLUMNS = [
+  "ALTER TABLE runs ADD COLUMN target_mode TEXT NOT NULL DEFAULT 'local'",
+];
+
 export class RunsDatabase {
   private readonly db: Database.Database;
   readonly filePath: string;
@@ -259,14 +267,14 @@ export class RunsDatabase {
     const existing = new Set(
       (this.db.prepare("PRAGMA table_info(runs)").all() as Array<{ name: string }>).map((col) => col.name),
     );
-    for (const sql of [...SCHEMA_V2_COLUMNS, ...SCHEMA_V3_COLUMNS]) {
+    for (const sql of [...SCHEMA_V2_COLUMNS, ...SCHEMA_V3_COLUMNS, ...SCHEMA_V4_COLUMNS]) {
       const match = /ADD COLUMN (\S+)/.exec(sql);
       if (match?.[1] && !existing.has(match[1])) {
         this.db.exec(sql);
       }
     }
-    if (version < 3) {
-      this.db.pragma("user_version = 3");
+    if (version < 4) {
+      this.db.pragma("user_version = 4");
     }
   }
 
@@ -290,6 +298,7 @@ export class RunsDatabase {
       peakTempC: input.peakTempC,
       sparkline: input.sparkline,
       runMode: input.runMode ?? "single",
+      targetMode: input.targetMode ?? "local",
       baseUrl: input.baseUrl ?? null,
       hostLocality: input.hostLocality ?? null,
       systemFingerprint: input.systemFingerprint ?? null,
@@ -315,7 +324,7 @@ export class RunsDatabase {
           id, created_at, suite_name, prompt_label, model_name, quant, ctx_size, gpu_name,
           ttft_ms, prompt_tps, decode_tps, thinking_tokens, output_tokens,
           peak_vram_mb, peak_power_w, peak_temp_c, sparkline_json,
-          run_mode, base_url, host_locality, system_fingerprint,
+          run_mode, target_mode, base_url, host_locality, system_fingerprint,
           temperature, seed, cache_prompt, cached_tokens, prompt_tokens,
           tpot_ms, itl_p50_ms, itl_p95_ms, itl_p99_ms, network_overhead_ms,
           total_slots, validation_passed, stats_json, note
@@ -323,7 +332,7 @@ export class RunsDatabase {
           @id, @createdAt, @suiteName, @promptLabel, @modelName, @quant, @ctxSize, @gpuName,
           @ttftMs, @promptTps, @decodeTps, @thinkingTokens, @outputTokens,
           @peakVramMb, @peakPowerW, @peakTempC, @sparklineJson,
-          @runMode, @baseUrl, @hostLocality, @systemFingerprint,
+          @runMode, @targetMode, @baseUrl, @hostLocality, @systemFingerprint,
           @temperature, @seed, @cachePrompt, @cachedTokens, @promptTokens,
           @tpotMs, @itlP50Ms, @itlP95Ms, @itlP99Ms, @networkOverheadMs,
           @totalSlots, @validationPassed, @statsJson, @note
@@ -348,6 +357,7 @@ export class RunsDatabase {
         peakTempC: row.peakTempC,
         sparklineJson: JSON.stringify(row.sparkline),
         runMode: row.runMode,
+        targetMode: row.targetMode ?? "local",
         baseUrl: row.baseUrl,
         hostLocality: row.hostLocality,
         systemFingerprint: row.systemFingerprint,

@@ -24,6 +24,7 @@ than authoritative benchmarks.
 - **Streaming runs with reasoning separation** — `<think>` blocks (and `reasoning_content` deltas) go into a collapsible reasoning card alongside TTFT and llama.cpp's `prompt_per_second` / `predicted_per_second`.
 - **Hardware readout** from one persistent `nvidia-smi` process plus `/proc/stat` and `/proc/meminfo`, sampled every 500 ms over SSE. CPU-only machines get an honest fallback, and non-loopback targets (with `MOSS_PULSE_ALLOW_REMOTE=1`) clearly separate local-host GPU/CPU sensors from the remote server.
 - **Optional starter prompts** (`suites/core-lab-v1.json`) — three quick prompts covering Python CLI generation, a logic puzzle, and a JSON tool-call check.
+- **Optional Remote API mode** — toggle from the default **Local (`llama.cpp`)** mode to **Remote API** in the header to run the same single prompt and starter prompts against any OpenAI-compatible `/chat/completions` endpoint (e.g., QwenCloud). API keys stay in memory only (or use `MOSS_PULSE_REMOTE_API_KEY` / `OPENAI_API_KEY` on the server) and are never saved to settings, SQLite, or logs; local GPU and `/metrics` polling are skipped and remote runs are tagged `N/A (remote)`.
 - **A custom SVG pulse** — live polyline with a sage gradient fill and an
   optional dashed ghost overlay from a pinned baseline.
 - **SQLite run history & notes** — WAL-mode `runs` table, sortable by decode
@@ -170,6 +171,7 @@ Delete `data/` to start fresh.
 | --- | --- |
 | `GET /api/health` | version, uptime, DB path, simulation flag |
 | `GET /api/model-props?baseUrl=` | probe `/props` + `/v1/models`, parse model metadata |
+| `POST /api/remote-models` | optional OpenAI-compatible `/models` lookup in Remote API mode |
 | `GET /api/telemetry` | SSE telemetry frames every 500 ms |
 | `GET /api/logs` | SSE llama-server log status + lines |
 | `POST /api/logs/retry` | restart the current log tail |
@@ -197,6 +199,7 @@ Run SSE events: `run.started`, `step.started`, `step.delta`, `step.progress`,
 | `MOSS_PULSE_DB` | `<data>/moss-pulse.db` | SQLite path |
 | `MOSS_PULSE_BASE_URL` | `http://127.0.0.1:8080` | initial llama-server URL |
 | `MOSS_PULSE_ALLOW_REMOTE` | off | permit non-loopback llama-server URLs (link-local and cloud metadata targets always refused) |
+| `MOSS_PULSE_REMOTE_API_KEY` | unset | optional server-side API key fallback for Remote API mode (falls back to `OPENAI_API_KEY`) |
 | `MOSS_PULSE_SIM_GPU` | off | simulated GPU telemetry (demo) |
 | `MOSS_PULSE_SIM_LOGS` | off | synthetic `llama-server` logs (demo) |
 | `MOCK_LLAMA_PORT` / `MOCK_LLAMA_TPS` | `8080` / `40` | mock server port and token rate |

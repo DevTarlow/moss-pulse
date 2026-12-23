@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ModelProps } from "@shared/types";
 import { apiGet, errorMessage } from "../lib/api";
 
-export function useModelProps(baseUrl: string | null) {
+export function useModelProps(baseUrl: string | null, enabled = true) {
   const [props, setProps] = useState<ModelProps | null>(null);
   const [checking, setChecking] = useState(false);
   const statusRef = useRef<ModelProps["status"] | null>(null);
@@ -33,7 +33,7 @@ export function useModelProps(baseUrl: string | null) {
   }, []);
 
   useEffect(() => {
-    if (!baseUrl) return;
+    if (!enabled || !baseUrl) return;
     cancelledRef.current = false;
     let timer: number | null = null;
 
@@ -51,11 +51,11 @@ export function useModelProps(baseUrl: string | null) {
       cancelledRef.current = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [baseUrl, check]);
+  }, [baseUrl, check, enabled]);
 
   const refresh = useCallback((): void => {
-    if (baseUrl) void check(baseUrl);
-  }, [baseUrl, check]);
+    if (enabled && baseUrl) void check(baseUrl);
+  }, [baseUrl, check, enabled]);
 
   return { props, checking, refresh };
 }

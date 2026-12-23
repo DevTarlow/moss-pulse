@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HealthResponse, LogSource, RunRequest, RunRow, StepMetrics } from "@shared/types";
+import type {
+  HealthResponse,
+  LogSource,
+  RemoteModelsResponse,
+  RunRequest,
+  RunRow,
+  StepMetrics,
+  TargetMode,
+} from "@shared/types";
 import { BottomDrawer } from "./components/BottomDrawer";
 import { PulsePane } from "./components/PulsePane";
 import { RunnerPane } from "./components/RunnerPane";
@@ -36,16 +44,34 @@ function PulseApp() {
   const toast = useToast();
   const { settings, error: settingsError, save: saveSettings } = useSettings();
   const { suites, warnings } = useSuites();
+  const targetMode: TargetMode = settings?.targetMode ?? "local";
   const baseUrl = settings?.baseUrl ?? null;
-  const { props: modelProps, checking, refresh: refreshModelProps } = useModelProps(baseUrl);
+  const [remoteBaseUrl, setRemoteBaseUrl] = useState("");
+  const [remoteModel, setRemoteModel] = useState("");
+  const { props: modelProps, checking, refresh: refreshModelProps } = useModelProps(
+    baseUrl,
+    targetMode === "local",
+  );
   const history = useHistory();
   const [simulated, setSimulated] = useState(false);
+  const [hasRemoteApiKeyEnv, setHasRemoteApiKeyEnv] = useState(false);
+  const [remoteApiKey, setRemoteApiKey] = useState("");
+  const [remoteModels, setRemoteModels] = useState<string[]>([]);
+  const [fetchingRemoteModels, setFetchingRemoteModels] = useState(false);
+
+  useEffect(() => {
+    if (settings?.remoteBaseUrl !== undefined) setRemoteBaseUrl(settings.remoteBaseUrl);
+    if (settings?.remoteModel !== undefined) setRemoteModel(settings.remoteModel);
+  }, [settings?.remoteBaseUrl, settings?.remoteModel]);
 
   useEffect(() => {
     let active = true;
     apiGet<HealthResponse>("/api/health")
       .then((health) => {
-        if (active) setSimulated(health.simulated);
+        if (active) {
+          setSimulated(health.simulated);
+          setHasRemoteApiKeyEnv(Boolean(health.hasRemoteApiKeyEnv));
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -86,6 +112,72 @@ function PulseApp() {
       }
     },
     [saveSettings, toast],
+  );
+
+  const handleChangeTargetMode = useCallback(
+    async (mode: TargetMode): Promise<void> => {
+      try {
+        await saveSettings({ targetMode: mode });
+      } catch (error) {
+        toast(errorMessage(error), "error");
+      }
+    },
+    [saveSettings, toast],
+  );
+
+  const handleSaveRemoteBaseUrl = useCallback(
+    async (url: string): Promise<boolean> => {
+      if (url === (settings?.remoteBaseUrl ?? "")) return true;
+      try {
+        await saveSettings({ remoteBaseUrl: url });
+        return true;
+      } catch (error) {
+        toast(errorMessage(error), "error");
+        return false;
+      }
+    },
+    [saveSettings, settings?.remoteBaseUrl, toast],
+  );
+
+  const handleSaveRemoteModel = useCallback(
+    async (model: string): Promise<boolean> => {
+      if (model === (settings?.remoteModel ?? "")) return true;
+      try {
+        await saveSettings({ remoteModel: model });
+        return true;
+      } catch (error) {
+        toast(errorMessage(error), "error");
+        return false;
+      }
+    },
+    [saveSettings, settings?.remoteModel, toast],
+  );
+
+  const handleFetchRemoteModels = useCallback(
+    async (url: string): Promise<void> => {
+      if (!url) return;
+      setFetchingRemoteModels(true);
+      try {
+        const res = await apiSend<RemoteModelsResponse>("/api/remote-models", "POST", {
+          baseUrl: url,
+          ...(remoteApiKey.trim() ? { apiKey: remoteApiKey.trim() } : {}),
+        });
+        setRemoteModels(res.models);
+        if (res.error) {
+          toast(res.error, "error");
+        } else {
+          toast(`Loaded ${res.models.length} model${res.models.length === 1 ? "" : "s"}.`, "success");
+          if (!remoteModel.trim() && res.models[0]) {
+            await saveSettings({ remoteModel: res.models[0] });
+          }
+        }
+      } catch (error) {
+        toast(errorMessage(error), "error");
+      } finally {
+        setFetchingRemoteModels(false);
+      }
+    },
+    [remoteApiKey, remoteModel, saveSettings, toast],
   );
 
   const handleApplyLogSource = useCallback(
@@ -166,9 +258,19 @@ function PulseApp() {
 
   const handleStart = useCallback(
     (request: RunRequest): void => {
+      if (targetMode === "remote") {
+        void run.start({
+          ...request,
+          targetMode: "remote",
+          baseUrl: remoteBaseUrl.trim(),
+          model: remoteModel.trim(),
+          ...(remoteApiKey.trim() ? { apiKey: remoteApiKey.trim() } : {}),
+        });
+        return;
+      }
       void run.start(request);
     },
-    [run.start],
+    [remoteApiKey, remoteBaseUrl, remoteModel, run.start, targetMode],
   );
 
   const isRunning = run.isRunning;
@@ -201,19 +303,43 @@ function PulseApp() {
         ? `last saved · ${history.runs[0].promptLabel}`
         : null;
 
+  const effectiveTargetMode: TargetMode = isRunning
+    ? run.state.targetMode ?? targetMode
+    : run.state.summary?.targetMode ??
+      (targetMode === "remote" ? "remote" : history.runs[0]?.targetMode ?? "local");
+
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-ink lg:h-dvh lg:min-h-0 lg:overflow-hidden">
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to main content
       </a>
       <Header
+        targetMode={targetMode}
+        onChangeTargetMode={handleChangeTargetMode}
         baseUrl={baseUrl ?? ""}
         modelProps={modelProps}
         checking={checking}
         onSaveBaseUrl={handleSaveBaseUrl}
         onRefresh={refreshModelProps}
+        remoteBaseUrl={remoteBaseUrl}
+        onChangeRemoteBaseUrl={setRemoteBaseUrl}
+        onSaveRemoteBaseUrl={handleSaveRemoteBaseUrl}
+        remoteModel={remoteModel}
+        onChangeRemoteModel={setRemoteModel}
+        onSaveRemoteModel={handleSaveRemoteModel}
+        remoteApiKey={remoteApiKey}
+        onChangeRemoteApiKey={setRemoteApiKey}
+        hasRemoteApiKeyEnv={hasRemoteApiKeyEnv}
+        remoteModels={remoteModels}
+        fetchingRemoteModels={fetchingRemoteModels}
+        onFetchRemoteModels={handleFetchRemoteModels}
       />
-      <TopRibbon modelProps={modelProps} />
+      <TopRibbon
+        modelProps={modelProps}
+        targetMode={targetMode}
+        remoteBaseUrl={remoteBaseUrl}
+        remoteModel={remoteModel}
+      />
 
       <main
         id="main-content"
@@ -224,6 +350,8 @@ function PulseApp() {
           suites={suites}
           run={run.state}
           isRunning={isRunning}
+          targetMode={targetMode}
+          remoteReady={Boolean(remoteBaseUrl.trim() && remoteModel.trim())}
           onStart={handleStart}
           onStop={run.stop}
           compareEnabled={compareEnabled}
@@ -236,8 +364,22 @@ function PulseApp() {
           samples={samples}
           baselineSamples={history.baselineRun?.sparkline ?? []}
           baselineRun={history.baselineRun}
-          currentModel={modelProps?.model ?? run.state.model}
-          hostLocality={modelProps?.hostLocality}
+          currentModel={
+            targetMode === "remote"
+              ? remoteModel.trim()
+                ? {
+                    id: remoteModel.trim(),
+                    name: remoteModel.trim(),
+                    path: null,
+                    quant: null,
+                    nCtx: null,
+                    chatTemplate: { present: true, family: "openai", supportsTools: true },
+                  }
+                : null
+              : modelProps?.model ?? run.state.model
+          }
+          targetMode={effectiveTargetMode}
+          hostLocality={targetMode === "remote" ? "remote" : modelProps?.hostLocality}
           peaks={peaks}
           compareEnabled={compareEnabled}
           running={isRunning}

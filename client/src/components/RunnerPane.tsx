@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { RunRequest, Suite, SuiteStep } from "@shared/types";
+import type { RunRequest, Suite, SuiteStep, TargetMode } from "@shared/types";
 import type { RunStreamState } from "../hooks/useRunStream";
 import { clamp } from "../lib/format";
 import { ChevronIcon, PinIcon, PlayIcon, StopIcon } from "./Icons";
@@ -12,6 +12,8 @@ interface RunnerPaneProps {
   suites: Suite[];
   run: RunStreamState;
   isRunning: boolean;
+  targetMode?: TargetMode;
+  remoteReady?: boolean;
   onStart: (request: RunRequest) => void;
   onStop: () => void;
   compareEnabled: boolean;
@@ -91,6 +93,8 @@ export function RunnerPane({
   suites,
   run,
   isRunning,
+  targetMode = "local",
+  remoteReady = true,
   onStart,
   onStop,
   compareEnabled,
@@ -104,17 +108,27 @@ export function RunnerPane({
   const [systemPrompt, setSystemPrompt] = useState("");
   const [showSystem, setShowSystem] = useState(false);
   const [temperatureDraft, setTemperatureDraft] = useState("0.7");
+  const [topPDraft, setTopPDraft] = useState("");
   const [maxTokensDraft, setMaxTokensDraft] = useState("4096");
   const [suiteMaxTokensDraft, setSuiteMaxTokensDraft] = useState("");
+  const [includeLlamaExtras, setIncludeLlamaExtras] = useState(false);
+  const [topKDraft, setTopKDraft] = useState("");
+  const [minPDraft, setMinPDraft] = useState("");
+  const [repeatPenaltyDraft, setRepeatPenaltyDraft] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const followRef = useRef(true);
   const lastRunIdRef = useRef<string | null>(null);
   const systemPromptId = useId();
   const promptId = useId();
   const tempId = useId();
+  const topPId = useId();
   const maxTokensId = useId();
   const suiteSelectId = useId();
   const suiteMaxTokensId = useId();
+  const llamaExtrasId = useId();
+  const topKId = useId();
+  const minPId = useId();
+  const repeatPenaltyId = useId();
 
   const visibleSuites = useMemo(
     () => suites.filter((suite) => !suite.steps.every((step) => step.kind === "calibration")),
@@ -139,11 +153,34 @@ export function RunnerPane({
     if (followRef.current && run.steps.length > 0) setSelectedIndex(run.currentIndex);
   }, [run.currentIndex, run.runId, run.steps.length]);
 
+  const isRemote = targetMode === "remote";
   const activeSuite = visibleSuites.find((suite) => suite.id === suiteId) ?? visibleSuites[0] ?? null;
-  const canRun = !isRunning && (mode === "single" ? prompt.trim().length > 0 : Boolean(activeSuite));
+  const canRun =
+    !isRunning &&
+    (!isRemote || remoteReady) &&
+    (mode === "single" ? prompt.trim().length > 0 : Boolean(activeSuite));
+
+  const buildRemoteSampling = useCallback((): Partial<RunRequest> => {
+    if (!isRemote) return {};
+    const topP = topPDraft.trim() ? Number(topPDraft) : Number.NaN;
+    const extras: Partial<RunRequest> = {
+      ...(Number.isFinite(topP) ? { topP: clamp(topP, 0, 1) } : {}),
+      includeLlamaExtras,
+    };
+    if (includeLlamaExtras) {
+      const topK = topKDraft.trim() ? Number(topKDraft) : Number.NaN;
+      const minP = minPDraft.trim() ? Number(minPDraft) : Number.NaN;
+      const repeatPenalty = repeatPenaltyDraft.trim() ? Number(repeatPenaltyDraft) : Number.NaN;
+      if (Number.isFinite(topK)) extras.topK = Math.round(clamp(topK, 0, 1000));
+      if (Number.isFinite(minP)) extras.minP = clamp(minP, 0, 1);
+      if (Number.isFinite(repeatPenalty)) extras.repeatPenalty = clamp(repeatPenalty, 0, 5);
+    }
+    return extras;
+  }, [includeLlamaExtras, isRemote, minPDraft, repeatPenaltyDraft, topKDraft, topPDraft]);
 
   const submit = useCallback((): void => {
     if (!canRun) return;
+    const remoteSampling = buildRemoteSampling();
     if (mode === "single") {
       const temperature = Number(temperatureDraft);
       const maxTokens = Number(maxTokensDraft);
@@ -153,6 +190,7 @@ export function RunnerPane({
         ...(systemPrompt.trim() ? { systemPrompt: systemPrompt.trim() } : {}),
         ...(Number.isFinite(temperature) ? { temperature: clamp(temperature, 0, 2) } : {}),
         ...(Number.isFinite(maxTokens) ? { maxTokens: Math.round(clamp(maxTokens, 1, 32768)) } : {}),
+        ...remoteSampling,
       };
       onStart(request);
       return;
@@ -165,10 +203,12 @@ export function RunnerPane({
         ...(Number.isFinite(suiteMax) && suiteMax > 0
           ? { maxTokens: Math.round(clamp(suiteMax, 1, 32768)) }
           : {}),
+        ...remoteSampling,
       });
     }
   }, [
     activeSuite,
+    buildRemoteSampling,
     canRun,
     maxTokensDraft,
     mode,
@@ -262,8 +302,8 @@ export function RunnerPane({
               rows={5}
               className="block max-h-[180px] min-h-[104px] w-full resize-none bg-transparent px-3.5 py-3 font-mono text-[0.875rem] leading-6 text-ink outline-none placeholder:text-ink-faint"
             />
-            <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
-              <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-3.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-1.5">
                   <label htmlFor={tempId} className="eyebrow">
                     Temp
@@ -279,6 +319,24 @@ export function RunnerPane({
                     className="min-h-7 w-16 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none focus:border-moss"
                   />
                 </div>
+                {isRemote ? (
+                  <div className="flex items-center gap-1.5">
+                    <label htmlFor={topPId} className="eyebrow">
+                      Top P
+                    </label>
+                    <input
+                      id={topPId}
+                      type="number"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      placeholder="default"
+                      value={topPDraft}
+                      onChange={(event) => setTopPDraft(event.target.value)}
+                      className="min-h-7 w-20 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
+                    />
+                  </div>
+                ) : null}
                 <div className="flex items-center gap-1.5">
                   <label htmlFor={maxTokensId} className="eyebrow">
                     Max tokens
@@ -297,6 +355,66 @@ export function RunnerPane({
               </div>
               <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
             </div>
+            {isRemote ? (
+              <div className="flex flex-wrap items-center gap-3 border-t border-line-soft bg-surface-2/40 px-3.5 py-1.5">
+                <label htmlFor={llamaExtrasId} className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[0.75rem] text-ink-muted">
+                  <input
+                    id={llamaExtrasId}
+                    type="checkbox"
+                    checked={includeLlamaExtras}
+                    onChange={(event) => setIncludeLlamaExtras(event.target.checked)}
+                    className="accent-moss"
+                  />
+                  llama.cpp extras
+                </label>
+                {includeLlamaExtras ? (
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex items-center gap-1">
+                      <label htmlFor={topKId} className="eyebrow">top_k</label>
+                      <input
+                        id={topKId}
+                        type="number"
+                        min={0}
+                        max={1000}
+                        step={1}
+                        placeholder="—"
+                        value={topKDraft}
+                        onChange={(event) => setTopKDraft(event.target.value)}
+                        className="min-h-6 w-16 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.75rem] text-ink outline-none focus:border-moss"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <label htmlFor={minPId} className="eyebrow">min_p</label>
+                      <input
+                        id={minPId}
+                        type="number"
+                        min={0}
+                        max={1}
+                        step={0.01}
+                        placeholder="—"
+                        value={minPDraft}
+                        onChange={(event) => setMinPDraft(event.target.value)}
+                        className="min-h-6 w-16 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.75rem] text-ink outline-none focus:border-moss"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <label htmlFor={repeatPenaltyId} className="eyebrow">repeat_penalty</label>
+                      <input
+                        id={repeatPenaltyId}
+                        type="number"
+                        min={0}
+                        max={5}
+                        step={0.05}
+                        placeholder="—"
+                        value={repeatPenaltyDraft}
+                        onChange={(event) => setRepeatPenaltyDraft(event.target.value)}
+                        className="min-h-6 w-16 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.75rem] text-ink outline-none focus:border-moss"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="card overflow-hidden">
@@ -346,23 +464,36 @@ export function RunnerPane({
                 <span className="text-[0.8125rem] leading-5 text-ink-muted">{activeSuite.description}</span>
               </div>
             ) : null}
-            <div className="flex items-center justify-between border-t border-line-soft px-3.5 py-1.5">
-              <div className="flex items-center gap-1.5">
-                <label htmlFor={suiteMaxTokensId} className="eyebrow">
-                  <span aria-hidden="true">Max tokens</span>
-                  <span className="visually-hidden">Suite max tokens override</span>
-                </label>
-                <input
-                  id={suiteMaxTokensId}
-                  type="number"
-                  min={1}
-                  max={32768}
-                  step={64}
-                  placeholder="default"
-                  value={suiteMaxTokensDraft}
-                  onChange={(event) => setSuiteMaxTokensDraft(event.target.value)}
-                  className="min-h-7 w-24 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
-                />
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-soft px-3.5 py-1.5">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor={suiteMaxTokensId} className="eyebrow">
+                    <span aria-hidden="true">Max tokens</span>
+                    <span className="visually-hidden">Suite max tokens override</span>
+                  </label>
+                  <input
+                    id={suiteMaxTokensId}
+                    type="number"
+                    min={1}
+                    max={32768}
+                    step={64}
+                    placeholder="default"
+                    value={suiteMaxTokensDraft}
+                    onChange={(event) => setSuiteMaxTokensDraft(event.target.value)}
+                    className="min-h-7 w-24 rounded-[4px] border border-border-control bg-surface px-1.5 font-mono text-[0.8125rem] text-ink outline-none placeholder:text-ink-faint focus:border-moss"
+                  />
+                </div>
+                {isRemote ? (
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[0.75rem] text-ink-muted">
+                    <input
+                      type="checkbox"
+                      checked={includeLlamaExtras}
+                      onChange={(event) => setIncludeLlamaExtras(event.target.checked)}
+                      className="accent-moss"
+                    />
+                    llama.cpp extras
+                  </label>
+                ) : null}
               </div>
               <span className="font-mono text-[0.8125rem] text-ink-faint">⌘↵ run</span>
             </div>

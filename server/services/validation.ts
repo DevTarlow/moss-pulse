@@ -1,6 +1,6 @@
-import type { BenchPreset, LogSource, RunRequest } from "../../shared/types.js";
+import type { BenchPreset, LogSource, RunRequest, TargetMode } from "../../shared/types.js";
 import { HttpError } from "./httpError.js";
-import { assertAllowedBaseUrl } from "./url.js";
+import { assertAllowedBaseUrl, assertAllowedRemoteApiUrl } from "./url.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -42,14 +42,30 @@ export function parseRunRequest(body: unknown, allowRemote = false): RunRequest 
     throw new HttpError(400, "invalid_request", 'mode must be "single", "suite", or "bench".');
   }
 
-  const request: RunRequest = { mode };
+  const targetModeRaw = body.targetMode;
+  if (targetModeRaw !== undefined && targetModeRaw !== "local" && targetModeRaw !== "remote") {
+    throw new HttpError(400, "invalid_request", 'targetMode must be "local" or "remote".');
+  }
+  const targetMode: TargetMode = targetModeRaw === "remote" ? "remote" : "local";
+
+  const request: RunRequest = { mode, ...(targetModeRaw !== undefined ? { targetMode } : {}) };
   if (body.systemPrompt !== undefined) {
     request.systemPrompt = readString(body.systemPrompt, "systemPrompt", 0, 8000);
   }
   const temperature = readOptionalNumber(body.temperature, "temperature", 0, 2);
   if (temperature !== undefined) request.temperature = temperature;
+  const topP = readOptionalNumber(body.topP, "topP", 0, 1);
+  if (topP !== undefined) request.topP = topP;
   const maxTokens = readOptionalNumber(body.maxTokens, "maxTokens", 1, 32768);
   if (maxTokens !== undefined) request.maxTokens = Math.round(maxTokens);
+  const includeLlamaExtras = readOptionalBoolean(body.includeLlamaExtras, "includeLlamaExtras");
+  if (includeLlamaExtras !== undefined) request.includeLlamaExtras = includeLlamaExtras;
+  const topK = readOptionalNumber(body.topK, "topK", 0, 1000);
+  if (topK !== undefined) request.topK = Math.round(topK);
+  const minP = readOptionalNumber(body.minP, "minP", 0, 1);
+  if (minP !== undefined) request.minP = minP;
+  const repeatPenalty = readOptionalNumber(body.repeatPenalty, "repeatPenalty", 0, 5);
+  if (repeatPenalty !== undefined) request.repeatPenalty = repeatPenalty;
   const seed = readOptionalNumber(body.seed, "seed", -1, 2_147_483_647);
   if (seed !== undefined) request.seed = Math.round(seed);
   const cachePrompt = readOptionalBoolean(body.cachePrompt, "cachePrompt");
@@ -59,10 +75,20 @@ export function parseRunRequest(body: unknown, allowRemote = false): RunRequest 
   const timingsPerToken = readOptionalBoolean(body.timingsPerToken, "timingsPerToken");
   if (timingsPerToken !== undefined) request.timingsPerToken = timingsPerToken;
 
+  if (body.model !== undefined) {
+    request.model = readString(body.model, "model", 0, 200).trim();
+  }
+  if (body.apiKey !== undefined) {
+    request.apiKey = readString(body.apiKey, "apiKey", 0, 512).trim();
+  }
+
   if (body.baseUrl !== undefined) {
     if (typeof body.baseUrl !== "string") throw new HttpError(400, "invalid_request", "baseUrl must be a string.");
     try {
-      request.baseUrl = assertAllowedBaseUrl(body.baseUrl, allowRemote);
+      request.baseUrl =
+        targetMode === "remote"
+          ? assertAllowedRemoteApiUrl(body.baseUrl)
+          : assertAllowedBaseUrl(body.baseUrl, allowRemote);
     } catch (error) {
       throw new HttpError(400, "invalid_base_url", error instanceof Error ? error.message : "Invalid URL.");
     }
@@ -109,6 +135,9 @@ export function parseRunRequest(body: unknown, allowRemote = false): RunRequest 
 
 export interface SettingsPatch {
   baseUrl?: string;
+  targetMode?: TargetMode;
+  remoteBaseUrl?: string;
+  remoteModel?: string;
   logSource?: Partial<LogSource>;
 }
 
@@ -122,6 +151,33 @@ export function parseSettingsPatch(body: unknown, allowRemote: boolean): Setting
     } catch (error) {
       throw new HttpError(400, "invalid_base_url", error instanceof Error ? error.message : "Invalid URL.");
     }
+  }
+  if (body.targetMode !== undefined) {
+    if (body.targetMode !== "local" && body.targetMode !== "remote") {
+      throw new HttpError(400, "invalid_request", 'targetMode must be "local" or "remote".');
+    }
+    patch.targetMode = body.targetMode;
+  }
+  if (body.remoteBaseUrl !== undefined) {
+    if (typeof body.remoteBaseUrl !== "string") {
+      throw new HttpError(400, "invalid_request", "remoteBaseUrl must be a string.");
+    }
+    const trimmed = body.remoteBaseUrl.trim();
+    if (!trimmed) {
+      patch.remoteBaseUrl = "";
+    } else {
+      try {
+        patch.remoteBaseUrl = assertAllowedRemoteApiUrl(trimmed);
+      } catch (error) {
+        throw new HttpError(400, "invalid_base_url", error instanceof Error ? error.message : "Invalid Remote API URL.");
+      }
+    }
+  }
+  if (body.remoteModel !== undefined) {
+    if (typeof body.remoteModel !== "string") {
+      throw new HttpError(400, "invalid_request", "remoteModel must be a string.");
+    }
+    patch.remoteModel = body.remoteModel.trim().slice(0, 200);
   }
   if (body.logSource !== undefined) {
     if (!isRecord(body.logSource)) {

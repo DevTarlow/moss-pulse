@@ -11,6 +11,7 @@ import type {
   StepMetrics,
   StepValidationResult,
   SuiteStepKind,
+  TargetMode,
 } from "@shared/types";
 import { errorMessage } from "../lib/api";
 import { consumeSseStream } from "../lib/runStream";
@@ -41,6 +42,7 @@ export interface RunStreamState {
   status: StreamStatus;
   runId: string | null;
   mode: RunMode | null;
+  targetMode: TargetMode | null;
   suiteName: string | null;
   model: ModelInfo | null;
   steps: RunStepView[];
@@ -54,6 +56,7 @@ export const initialRunStreamState: RunStreamState = {
   status: "idle",
   runId: null,
   mode: null,
+  targetMode: null,
   suiteName: null,
   model: null,
   steps: [],
@@ -133,6 +136,7 @@ export function runStreamReducer(state: RunStreamState, action: RunStreamAction)
             status: "running",
             runId: event.runId,
             mode: event.mode,
+            targetMode: event.targetMode ?? "local",
             suiteName: event.suiteName,
             model: event.model,
             startedAt: event.startedAt,

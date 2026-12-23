@@ -13,6 +13,7 @@ import type {
   StepBenchmarkStats,
   StepMetrics,
   SuiteStepKind,
+  TargetMode,
 } from "../../shared/types.js";
 import type { AppConfig } from "../config.js";
 import type { RunsDatabase } from "./db.js";
@@ -24,7 +25,7 @@ import { HttpError } from "./httpError.js";
 import { buildCalibrationPrompt, computeBenchmarkStats, quantile, round1, round2 } from "./stats.js";
 import { ThinkSplitter, estimateTokens } from "./thinkSplitter.js";
 import type { TelemetryService } from "./telemetry.js";
-import { assertAllowedBaseUrl, isLoopbackUrl } from "./url.js";
+import { assertAllowedBaseUrl, assertAllowedRemoteApiUrl, isLoopbackUrl } from "./url.js";
 
 const SAMPLE_MS = 250;
 const DEFAULT_TEMPERATURE = 0.7;
@@ -37,7 +38,12 @@ export interface PreparedStep {
   prompt: string;
   systemPrompt: string | null;
   temperature?: number;
+  topP?: number;
   maxTokens: number;
+  includeLlamaExtras?: boolean;
+  topK?: number;
+  minP?: number;
+  repeatPenalty?: number;
   seed?: number;
   cachePrompt?: boolean;
   ignoreEos?: boolean;
@@ -54,9 +60,11 @@ export interface PreparedStep {
 export interface PreparedRun {
   runId: string;
   mode: RunMode;
+  targetMode: TargetMode;
   benchPreset?: BenchPreset;
   suiteName: string;
   baseUrl: string;
+  apiKey?: string;
   hostLocality: HostLocality;
   model: ModelInfo;
   steps: PreparedStep[];
@@ -204,6 +212,45 @@ export class RunManager {
 
   async prepare(request: RunRequest): Promise<PreparedRun> {
     const settings = await this.deps.settings.get();
+    const targetMode: TargetMode = request.targetMode ?? settings.targetMode ?? "local";
+
+    if (targetMode === "remote") {
+      const rawBaseUrl = request.baseUrl ?? settings.remoteBaseUrl ?? "";
+      let baseUrl: string;
+      try {
+        baseUrl = assertAllowedRemoteApiUrl(rawBaseUrl);
+      } catch (error) {
+        throw new HttpError(400, "invalid_base_url", error instanceof Error ? error.message : "Invalid Remote API URL.");
+      }
+      const modelName = (request.model ?? settings.remoteModel ?? "").trim();
+      if (!modelName) {
+        throw new HttpError(400, "invalid_request", "A model name is required in Remote API mode.");
+      }
+      const apiKey = request.apiKey?.trim() || this.deps.config.remoteApiKey || undefined;
+      const model: ModelInfo = {
+        id: modelName,
+        name: modelName,
+        path: null,
+        quant: null,
+        nCtx: null,
+        chatTemplate: { present: true, family: "openai", supportsTools: true },
+      };
+      const { suiteName, steps, benchPreset } = this.buildPlan(request, model);
+      return {
+        runId: randomUUID(),
+        mode: request.mode,
+        targetMode,
+        ...(benchPreset ? { benchPreset } : {}),
+        suiteName,
+        baseUrl,
+        ...(apiKey ? { apiKey } : {}),
+        hostLocality: "remote",
+        model,
+        steps,
+        startedAt: new Date(this.now()).toISOString(),
+      };
+    }
+
     let baseUrl: string;
     try {
       baseUrl = assertAllowedBaseUrl(request.baseUrl ?? settings.baseUrl, this.deps.config.allowRemote);
@@ -217,6 +264,7 @@ export class RunManager {
     return {
       runId: randomUUID(),
       mode: request.mode,
+      targetMode: "local",
       ...(benchPreset ? { benchPreset } : {}),
       suiteName,
       baseUrl,
@@ -239,22 +287,30 @@ export class RunManager {
     const controller = new AbortController();
     this.active.set(runId, controller);
 
-    const recordHostGpu = prepared.hostLocality === "local" || this.deps.config.simulated;
-    const peaks: PeakSnapshot = { vramMb: null, powerW: null, tempC: null, gpuName: null };
-    const unsubscribeTelemetry = this.deps.telemetry.subscribe((frame) => {
-      if (!recordHostGpu || !frame.gpu.available) return;
-      if (frame.gpu.name) peaks.gpuName = frame.gpu.name;
-      if (frame.gpu.vramUsedMb !== null) {
-        peaks.vramMb = peaks.vramMb === null ? frame.gpu.vramUsedMb : Math.max(peaks.vramMb, frame.gpu.vramUsedMb);
-      }
-      if (frame.gpu.powerW !== null) {
-        peaks.powerW = peaks.powerW === null ? frame.gpu.powerW : Math.max(peaks.powerW, frame.gpu.powerW);
-      }
-      if (frame.gpu.tempC !== null) {
-        peaks.tempC = peaks.tempC === null ? frame.gpu.tempC : Math.max(peaks.tempC, frame.gpu.tempC);
-      }
-    });
-    this.deps.telemetry.setBusy(true);
+    const isRemoteApi = prepared.targetMode === "remote";
+    const recordHostGpu = !isRemoteApi && (prepared.hostLocality === "local" || this.deps.config.simulated);
+    const peaks: PeakSnapshot = {
+      vramMb: null,
+      powerW: null,
+      tempC: null,
+      gpuName: isRemoteApi ? "N/A (remote)" : null,
+    };
+    const unsubscribeTelemetry = isRemoteApi
+      ? () => undefined
+      : this.deps.telemetry.subscribe((frame) => {
+          if (!recordHostGpu || !frame.gpu.available) return;
+          if (frame.gpu.name) peaks.gpuName = frame.gpu.name;
+          if (frame.gpu.vramUsedMb !== null) {
+            peaks.vramMb = peaks.vramMb === null ? frame.gpu.vramUsedMb : Math.max(peaks.vramMb, frame.gpu.vramUsedMb);
+          }
+          if (frame.gpu.powerW !== null) {
+            peaks.powerW = peaks.powerW === null ? frame.gpu.powerW : Math.max(peaks.powerW, frame.gpu.powerW);
+          }
+          if (frame.gpu.tempC !== null) {
+            peaks.tempC = peaks.tempC === null ? frame.gpu.tempC : Math.max(peaks.tempC, frame.gpu.tempC);
+          }
+        });
+    if (!isRemoteApi) this.deps.telemetry.setBusy(true);
 
     const summaries: RunStepSummary[] = [];
     const runStartedAt = this.now();
@@ -263,6 +319,7 @@ export class RunManager {
         type: "run.started",
         runId,
         mode: prepared.mode,
+        targetMode: prepared.targetMode,
         suiteName: prepared.suiteName,
         startedAt: prepared.startedAt,
         model: prepared.model,
@@ -326,6 +383,7 @@ export class RunManager {
       const summary: RunSummary = {
         runId,
         mode: prepared.mode,
+        targetMode: prepared.targetMode,
         suiteName: prepared.suiteName,
         startedAt: prepared.startedAt,
         completedAt: new Date(this.now()).toISOString(),
@@ -346,7 +404,7 @@ export class RunManager {
     } finally {
       this.active.delete(runId);
       unsubscribeTelemetry();
-      this.deps.telemetry.setBusy(false);
+      if (!isRemoteApi) this.deps.telemetry.setBusy(false);
     }
   }
 
@@ -367,7 +425,12 @@ export class RunManager {
             prompt,
             systemPrompt: cleanSystemPrompt(request.systemPrompt),
             temperature: request.temperature ?? DEFAULT_TEMPERATURE,
+            ...(request.topP !== undefined ? { topP: request.topP } : {}),
             maxTokens: request.maxTokens ?? DEFAULT_MAX_TOKENS,
+            ...(request.includeLlamaExtras !== undefined ? { includeLlamaExtras: request.includeLlamaExtras } : {}),
+            ...(request.topK !== undefined ? { topK: request.topK } : {}),
+            ...(request.minP !== undefined ? { minP: request.minP } : {}),
+            ...(request.repeatPenalty !== undefined ? { repeatPenalty: request.repeatPenalty } : {}),
             ...(request.seed !== undefined ? { seed: request.seed } : {}),
             ...(request.cachePrompt !== undefined ? { cachePrompt: request.cachePrompt } : {}),
             ...(request.ignoreEos !== undefined ? { ignoreEos: request.ignoreEos } : {}),
@@ -412,7 +475,12 @@ export class RunManager {
             : request.temperature !== undefined
               ? { temperature: request.temperature }
               : {}),
+          ...(request.topP !== undefined ? { topP: request.topP } : {}),
           maxTokens,
+          ...(request.includeLlamaExtras !== undefined ? { includeLlamaExtras: request.includeLlamaExtras } : {}),
+          ...(request.topK !== undefined ? { topK: request.topK } : {}),
+          ...(request.minP !== undefined ? { minP: request.minP } : {}),
+          ...(request.repeatPenalty !== undefined ? { repeatPenalty: request.repeatPenalty } : {}),
           ...(step.seed !== undefined ? { seed: step.seed } : request.seed !== undefined ? { seed: request.seed } : {}),
           ...(step.cachePrompt !== undefined
             ? { cachePrompt: step.cachePrompt }
@@ -641,10 +709,17 @@ export class RunManager {
       result = await streamChatCompletion(
         {
           baseUrl: prepared.baseUrl,
+          targetMode: prepared.targetMode,
+          ...(prepared.apiKey ? { apiKey: prepared.apiKey } : {}),
           model: prepared.model.id ?? prepared.model.name,
           messages: this.buildMessages(step),
           ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),
+          ...(step.topP !== undefined ? { topP: step.topP } : {}),
           maxTokens: step.maxTokens,
+          ...(step.includeLlamaExtras !== undefined ? { includeLlamaExtras: step.includeLlamaExtras } : {}),
+          ...(step.topK !== undefined ? { topK: step.topK } : {}),
+          ...(step.minP !== undefined ? { minP: step.minP } : {}),
+          ...(step.repeatPenalty !== undefined ? { repeatPenalty: step.repeatPenalty } : {}),
           ...(step.seed !== undefined ? { seed: step.seed } : {}),
           ...(step.cachePrompt !== undefined ? { cachePrompt: step.cachePrompt } : {}),
           ...(step.ignoreEos !== undefined ? { ignoreEos: step.ignoreEos } : {}),
@@ -708,6 +783,7 @@ export class RunManager {
         peakTempC: peaks.tempC === null ? null : Math.round(peaks.tempC),
         sparkline,
         runMode: prepared.mode,
+        targetMode: prepared.targetMode,
         baseUrl: prepared.baseUrl,
         hostLocality: prepared.hostLocality,
         systemFingerprint: result.systemFingerprint ?? prepared.model.systemFingerprint ?? null,
@@ -787,10 +863,17 @@ export class RunManager {
       return streamChatCompletion(
         {
           baseUrl: prepared.baseUrl,
+          targetMode: prepared.targetMode,
+          ...(prepared.apiKey ? { apiKey: prepared.apiKey } : {}),
           model: prepared.model.id ?? prepared.model.name,
           messages,
           ...(step.temperature !== undefined ? { temperature: step.temperature } : {}),
+          ...(step.topP !== undefined ? { topP: step.topP } : {}),
           maxTokens: step.maxTokens,
+          ...(step.includeLlamaExtras !== undefined ? { includeLlamaExtras: step.includeLlamaExtras } : {}),
+          ...(step.topK !== undefined ? { topK: step.topK } : {}),
+          ...(step.minP !== undefined ? { minP: step.minP } : {}),
+          ...(step.repeatPenalty !== undefined ? { repeatPenalty: step.repeatPenalty } : {}),
           ...(step.seed !== undefined ? { seed: step.seed + slotIdx } : {}),
           ...(step.cachePrompt !== undefined ? { cachePrompt: step.cachePrompt } : {}),
           ...(step.ignoreEos !== undefined ? { ignoreEos: step.ignoreEos } : {}),
@@ -923,6 +1006,7 @@ export class RunManager {
       peakTempC: peaks.tempC === null ? null : Math.round(peaks.tempC),
       sparkline,
       runMode: prepared.mode,
+      targetMode: prepared.targetMode,
       baseUrl: prepared.baseUrl,
       hostLocality: prepared.hostLocality,
       systemFingerprint: successes[0]?.res.systemFingerprint ?? prepared.model.systemFingerprint ?? null,
@@ -984,11 +1068,24 @@ export class RunManager {
         : null);
     const predictedMs = timings?.predictedMs ?? null;
     const completionTokens = usage?.completionTokens ?? timings?.predictedN ?? null;
+    const postTtftMs =
+      firstTokenAt !== null
+        ? Math.max(1, (lastTokenAt !== null && lastTokenAt > firstTokenAt ? lastTokenAt : finishedAt) - firstTokenAt)
+        : null;
+    const estimatedTokens = splitter.thinkingTokens + splitter.outputTokens;
+    const effectiveCompletionTokens =
+      completionTokens !== null && completionTokens > 0
+        ? completionTokens
+        : estimatedTokens > 0
+          ? estimatedTokens
+          : deltaCount;
     const decodeTps =
       timings?.predictedPerSecond ??
       (predictedMs !== null && predictedMs > 0 && completionTokens !== null
         ? round2((completionTokens / predictedMs) * 1000)
-        : this.decodeFromSpan(deltaCount, firstTokenAt, lastTokenAt));
+        : postTtftMs !== null && effectiveCompletionTokens > 0
+          ? round2((effectiveCompletionTokens / postTtftMs) * 1000)
+          : this.decodeFromSpan(deltaCount, firstTokenAt, lastTokenAt));
 
     const tpotMs =
       timings?.predictedPerTokenMs !== undefined && timings.predictedPerTokenMs !== null

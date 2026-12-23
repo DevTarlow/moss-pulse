@@ -1,4 +1,4 @@
-import type { HostLocality, ModelInfo, RunRow, StepMetrics } from "@shared/types";
+import type { HostLocality, ModelInfo, RunRow, StepMetrics, TargetMode } from "@shared/types";
 import {
   formatDateTime,
   formatElapsed,
@@ -17,6 +17,7 @@ interface PulsePaneProps {
   baselineSamples: number[];
   baselineRun: RunRow | null;
   currentModel?: ModelInfo | null;
+  targetMode?: TargetMode;
   hostLocality?: HostLocality;
   peaks: { vramMb: number | null; powerW: number | null; tempC: number | null } | null;
   compareEnabled: boolean;
@@ -67,6 +68,7 @@ export function PulsePane({
   baselineSamples,
   baselineRun,
   currentModel,
+  targetMode = "local",
   hostLocality,
   peaks,
   compareEnabled,
@@ -77,8 +79,11 @@ export function PulsePane({
   const thinking = metrics?.thinkingTokens ?? 0;
   const output = metrics?.outputTokens ?? 0;
   const ghostVisible = compareEnabled && baselineSamples.length > 0;
+  const isRemoteApi = targetMode === "remote";
   const hasPeaks =
-    peaks !== null && (peaks.vramMb !== null || peaks.powerW !== null || peaks.tempC !== null);
+    !isRemoteApi &&
+    peaks !== null &&
+    (peaks.vramMb !== null || peaks.powerW !== null || peaks.tempC !== null);
   const sampleWindow =
     samples.length > 1
       ? `${((samples.length - 1) * 0.25).toFixed(1)} s`
@@ -161,10 +166,23 @@ export function PulsePane({
         <div className="flex items-center justify-between gap-2">
           <h2 className="eyebrow">Peak envelope</h2>
           <span className="font-mono text-[0.8125rem] text-ink-faint">
-            {peaks ? "run maxima" : "no samples"}
+            {isRemoteApi ? "remote api" : peaks ? "run maxima" : "no samples"}
           </span>
         </div>
-        {hasPeaks ? (
+        {isRemoteApi ? (
+          <div className="mt-2 grid grid-cols-3 gap-3">
+            {[
+              { label: "VRAM", value: "N/A (remote)" },
+              { label: "Power", value: "N/A (remote)" },
+              { label: "Temp", value: "N/A (remote)" },
+            ].map((item) => (
+              <div key={item.label} className="min-w-0">
+                <div className="eyebrow">{item.label}</div>
+                <div className="mt-0.5 truncate font-mono text-[0.8125rem] text-ink-muted">{item.value}</div>
+              </div>
+            ))}
+          </div>
+        ) : hasPeaks ? (
           <div className="mt-2 grid grid-cols-3 gap-3">
             {[
               { label: "VRAM", value: peaks?.vramMb !== null && peaks?.vramMb !== undefined ? `${formatNumber(peaks.vramMb)} MB` : "—" },

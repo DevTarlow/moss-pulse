@@ -34,6 +34,7 @@ export interface AppConfig {
   version: string;
   defaultBaseUrl: string;
   allowRemote: boolean;
+  remoteApiKey: string | null;
   simGpu: boolean;
   simLogs: boolean;
   simulated: boolean;
@@ -67,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ? path.resolve(projectRoot, env.MOSS_PULSE_DB)
     : path.join(dataDir, "moss-pulse.db");
   const defaultBaseUrl = (env.MOSS_PULSE_BASE_URL || "http://127.0.0.1:8080").trim();
+  const remoteApiKey = (env.MOSS_PULSE_REMOTE_API_KEY || env.OPENAI_API_KEY || "").trim() || null;
   const simGpu = readBoolean(env.MOSS_PULSE_SIM_GPU);
   const simLogs = readBoolean(env.MOSS_PULSE_SIM_LOGS);
 
@@ -82,6 +84,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     version: readVersion(projectRoot),
     defaultBaseUrl,
     allowRemote: readBoolean(env.MOSS_PULSE_ALLOW_REMOTE),
+    remoteApiKey,
     simGpu,
     simLogs,
     simulated: simGpu || simLogs,

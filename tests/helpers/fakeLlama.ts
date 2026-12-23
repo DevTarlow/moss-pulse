@@ -25,6 +25,7 @@ export interface FakeToolCall {
 export interface FakeLlamaOptions {
   props?: unknown;
   models?: unknown;
+  modelsStatus?: number;
   chunks?: string[];
   reasoningChunks?: string[];
   toolCalls?: FakeToolCall[];
@@ -40,6 +41,7 @@ export interface FakeLlamaOptions {
 export interface FakeLlama {
   url: string;
   requests: Array<Record<string, unknown>>;
+  requestHeaders: Array<http.IncomingHttpHeaders>;
   close(): Promise<void>;
 }
 
@@ -58,6 +60,7 @@ function sendJson(response: http.ServerResponse, status: number, body: unknown):
 
 export async function startFakeLlama(options: FakeLlamaOptions = {}): Promise<FakeLlama> {
   const requests: Array<Record<string, unknown>> = [];
+  const requestHeaders: Array<http.IncomingHttpHeaders> = [];
   const chunks = options.chunks ?? (options.toolCalls ? [] : ["Hello", " from", " the", " lab"]);
   const reasoningChunks = options.reasoningChunks ?? [];
   const toolCalls = options.toolCalls ?? [];
@@ -88,10 +91,16 @@ export async function startFakeLlama(options: FakeLlamaOptions = {}): Promise<Fa
       return;
     }
     if (request.method === "GET" && url === "/v1/models") {
+      requestHeaders.push(request.headers);
+      if (options.modelsStatus && options.modelsStatus >= 400) {
+        sendJson(response, options.modelsStatus, { error: "models unavailable" });
+        return;
+      }
       sendJson(response, 200, options.models ?? DEFAULT_MODELS);
       return;
     }
     if (request.method === "POST" && url === "/v1/chat/completions") {
+      requestHeaders.push(request.headers);
       let body = "";
       request.on("data", (part: Buffer) => {
         body += part.toString("utf8");
@@ -216,6 +225,7 @@ export async function startFakeLlama(options: FakeLlamaOptions = {}): Promise<Fa
   return {
     url: `http://127.0.0.1:${address.port}`,
     requests,
+    requestHeaders,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

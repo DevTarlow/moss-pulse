@@ -357,6 +357,7 @@ function HistoryTab({
             ) : (
               history.runs.map((run) => {
                 const pinned = run.id === history.baselineRunId;
+                const isRemoteApiRun = run.targetMode === "remote" || run.gpuName === "N/A (remote)";
                 return (
                   <tr
                     key={run.id}
@@ -367,8 +368,13 @@ function HistoryTab({
                     <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[0.8125rem] text-ink-muted">
                       {formatDateTime(run.createdAt)}
                     </td>
-                    <td className="max-w-[160px] truncate px-2 py-1.5 font-mono text-[0.8125rem] text-ink" title={run.modelName ?? ""}>
-                      {run.modelName ?? "—"}
+                    <td className="max-w-[180px] px-2 py-1.5 font-mono text-[0.8125rem] text-ink" title={run.modelName ?? ""}>
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate">{run.modelName ?? "—"}</span>
+                        {isRemoteApiRun ? (
+                          <span className="chip shrink-0 border-border-control text-ink-faint">remote</span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="max-w-[240px] px-2 py-1.5">
                       <div
@@ -393,8 +399,15 @@ function HistoryTab({
                     <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
                       {formatTtft(run.ttftMs)}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted">
-                      {run.peakVramMb === null ? "—" : run.peakVramMb.toLocaleString("en-US")}
+                    <td
+                      className="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[0.8125rem] tabular-nums text-ink-muted"
+                      title={isRemoteApiRun ? "VRAM / Power / Temp: N/A (remote)" : undefined}
+                    >
+                      {isRemoteApiRun
+                        ? "N/A (remote)"
+                        : run.peakVramMb === null
+                          ? "—"
+                          : run.peakVramMb.toLocaleString("en-US")}
                     </td>
                     <NoteCell run={run} onUpdateNote={onUpdateNote} />
                     <td className="px-1 py-1.5 text-right">

@@ -131,4 +131,64 @@ describe("streamChatCompletion", () => {
       arguments: { title: "Partial" },
     });
   });
+
+  it("sends OpenAI-compatible /chat/completions with Bearer auth and gates llama.cpp extras in remote mode", async () => {
+    const server = await fake({ includeTimings: false, chunks: ["Hi", " there"] });
+    const deltas: Array<{ content?: string }> = [];
+
+    const result = await streamChatCompletion(
+      {
+        baseUrl: `${server.url}/v1`,
+        targetMode: "remote",
+        apiKey: "sk-test-secret",
+        model: "qwen-plus",
+        messages: [{ role: "user", content: "hello" }],
+        temperature: 0.3,
+        topP: 0.9,
+        maxTokens: 128,
+        includeLlamaExtras: false,
+        topK: 40,
+        minP: 0.05,
+        repeatPenalty: 1.1,
+        cachePrompt: false,
+      },
+      { onDelta: (delta) => deltas.push(delta) },
+    );
+
+    expect(deltas).toEqual([{ content: "Hi" }, { content: " there" }]);
+    expect(result.timings).toBeNull();
+    expect(server.requestHeaders[0]?.authorization).toBe("Bearer sk-test-secret");
+    expect(server.requests[0]).toMatchObject({
+      model: "qwen-plus",
+      stream: true,
+      stream_options: { include_usage: true },
+      temperature: 0.3,
+      top_p: 0.9,
+      max_tokens: 128,
+    });
+    expect(server.requests[0]).not.toHaveProperty("top_k");
+    expect(server.requests[0]).not.toHaveProperty("min_p");
+    expect(server.requests[0]).not.toHaveProperty("repeat_penalty");
+    expect(server.requests[0]).not.toHaveProperty("cache_prompt");
+
+    await streamChatCompletion(
+      {
+        baseUrl: `${server.url}/v1`,
+        targetMode: "remote",
+        apiKey: "sk-test-secret",
+        model: "qwen-plus",
+        messages: [{ role: "user", content: "hello" }],
+        includeLlamaExtras: true,
+        topK: 40,
+        minP: 0.05,
+        repeatPenalty: 1.1,
+      },
+      { onDelta: () => undefined },
+    );
+    expect(server.requests[1]).toMatchObject({
+      top_k: 40,
+      min_p: 0.05,
+      repeat_penalty: 1.1,
+    });
+  });
 });

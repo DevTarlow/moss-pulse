@@ -221,4 +221,43 @@ describe("HTTP + SSE surface", () => {
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe("not_found");
   });
+
+  it("supports Remote API /api/remote-models, runs without persisting apiKey, and rejects IMDS targets", async () => {
+    const modelsRes = await requestJson<{ models: string[]; error: string | null }>(
+      "/api/remote-models",
+      jsonInit({ baseUrl: `${fake.url}/v1`, apiKey: "sk-ephemeral-123" }),
+    );
+    expect(modelsRes.status).toBe(200);
+    expect(modelsRes.body.models).toEqual(["moss-test"]);
+    expect(modelsRes.body.error).toBeNull();
+
+    const blocked = await requestJson<{ error: { code: string } }>(
+      "/api/remote-models",
+      jsonInit({ baseUrl: "http://169.254.169.254/latest/meta-data" }),
+    );
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.error.code).toBe("invalid_base_url");
+
+    const runRes = await fetch(
+      `${base}/api/run`,
+      jsonInit({
+        mode: "single",
+        targetMode: "remote",
+        baseUrl: `${fake.url}/v1`,
+        model: "qwen-plus",
+        apiKey: "sk-ephemeral-123",
+        prompt: "hello remote",
+        maxTokens: 16,
+      }),
+    );
+    expect(runRes.status).toBe(200);
+    const records = await readSseUntil(runRes, (record) => record.event === "run.completed", 10_000);
+    const saved = records.find((record) => record.event === "step.saved")?.data as { row: RunRow } | undefined;
+    expect(saved?.row.targetMode).toBe("remote");
+    expect(saved?.row.gpuName).toBe("N/A (remote)");
+    expect(saved?.row.modelName).toBe("qwen-plus");
+
+    const settingsRaw = await fs.readFile(path.join(dataDir, "settings.json"), "utf8").catch(() => "");
+    expect(settingsRaw).not.toContain("sk-ephemeral-123");
+  });
 });

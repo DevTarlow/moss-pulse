@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import readline from "node:readline";
-import type { EngineTelemetry, GpuTelemetry, HostLocality, SystemTelemetry, TelemetryFrame } from "../../shared/types.js";
+import type { EngineTelemetry, GpuTelemetry, HostLocality, SystemTelemetry, TargetMode, TelemetryFrame } from "../../shared/types.js";
 import { fetchEngineTelemetry } from "./llamaMetrics.js";
 import { isLoopbackUrl } from "./url.js";
 
@@ -148,6 +148,7 @@ export function round2(value: number): number {
 export interface TelemetryServiceOptions {
   simulated: boolean;
   targetBaseUrl?: string;
+  targetMode?: TargetMode;
   sampleMs?: number;
   idleStopMs?: number;
   spawnFn?: SpawnLike;
@@ -168,6 +169,7 @@ export class TelemetryService {
   private readonly restartOnExit: boolean;
   private readonly simulated: boolean;
   private targetBaseUrl: string;
+  private targetMode: TargetMode;
   private lastEngine: EngineTelemetry | null = null;
   private lastEngineAt = 0;
   private enginePolling = false;
@@ -194,6 +196,28 @@ export class TelemetryService {
     this.restartOnExit = options.restartOnExit ?? true;
     this.simulated = options.simulated;
     this.targetBaseUrl = options.targetBaseUrl ?? "";
+    this.targetMode = options.targetMode ?? "local";
+  }
+
+  setTargetMode(mode: TargetMode): void {
+    if (mode === this.targetMode) return;
+    this.targetMode = mode;
+    if (mode === "remote") {
+      this.lastEngine = null;
+      this.lastEngineAt = 0;
+      if (this.restartTimer) {
+        clearTimeout(this.restartTimer);
+        this.restartTimer = null;
+      }
+      if (this.child) {
+        const child = this.child;
+        this.child = null;
+        child.kill("SIGTERM");
+      }
+    } else if (!this.simulated && this.subscribers.size > 0 && !this.child && !this.restartTimer) {
+      this.spawnNvidia();
+    }
+    if (this.subscribers.size > 0) void this.tick();
   }
 
   setTargetBaseUrl(baseUrl: string): void {
@@ -238,7 +262,7 @@ export class TelemetryService {
       this.timer.unref?.();
       void this.tick();
     }
-    if (!this.simulated && !this.child && !this.restartTimer) this.spawnNvidia();
+    if (!this.simulated && this.targetMode !== "remote" && !this.child && !this.restartTimer) this.spawnNvidia();
   }
 
   private scheduleIdleStop(): void {
@@ -336,7 +360,7 @@ export class TelemetryService {
   }
 
   private refreshEngineAsync(): void {
-    if (!this.targetBaseUrl || this.enginePolling) return;
+    if (this.targetMode === "remote" || !this.targetBaseUrl || this.enginePolling) return;
     const now = this.now();
     if (now - this.lastEngineAt < 900) return;
     const url = this.targetBaseUrl;
@@ -358,17 +382,23 @@ export class TelemetryService {
     if (this.disposed || this.ticking) return;
     this.ticking = true;
     try {
-      this.refreshEngineAsync();
+      const isRemoteApi = this.targetMode === "remote";
+      if (!isRemoteApi) this.refreshEngineAsync();
       const system = await this.readSystem();
-      const gpu = this.simulated ? this.simulatedGpu() : this.gpu;
+      const gpu = isRemoteApi
+        ? unavailableGpu("N/A (remote)")
+        : this.simulated
+          ? this.simulatedGpu()
+          : this.gpu;
       const frame: TelemetryFrame = {
         at: this.now(),
-        simulated: this.simulated,
-        hostLocality: this.getHostLocality(),
+        simulated: isRemoteApi ? false : this.simulated,
+        targetMode: this.targetMode,
+        hostLocality: isRemoteApi ? "remote" : this.getHostLocality(),
         ...(this.targetBaseUrl ? { baseUrl: this.targetBaseUrl } : {}),
         gpu,
         system,
-        ...(this.lastEngine ? { engine: this.lastEngine } : {}),
+        ...(!isRemoteApi && this.lastEngine ? { engine: this.lastEngine } : {}),
       };
       this.lastFrame = frame;
       for (const listener of [...this.subscribers]) {

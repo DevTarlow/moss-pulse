@@ -9,5 +9,6 @@ export function registerHealthRoute(app: FastifyInstance, context: AppContext): 
     uptimeSec: Math.round((Date.now() - context.startedAt) / 1000),
     dbPath: context.config.dbPath,
     simulated: context.config.simulated,
+    hasRemoteApiKeyEnv: Boolean(context.config.remoteApiKey),
   }));
 }

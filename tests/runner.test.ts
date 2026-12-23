@@ -212,4 +212,84 @@ describe("RunManager", () => {
     expect(summary.outputTokens).toBe(100);
     expect(summary.totalTokens).toBe(1000);
   });
+
+  it("runs Remote API mode without /props or telemetry polling, computes decode tok/s from usage, and tags N/A (remote)", async () => {
+    const fake = await startFakeLlama({
+      includeTimings: false,
+      chunks: ["```python\n", "def main():\n", "    pass\n", "```"],
+      chunkDelayMs: 20,
+      completionTokens: 40,
+    });
+    servers.push(fake);
+
+    let telemetrySubscribed = false;
+    let telemetryBusyCalled = false;
+    const strictTelemetry = {
+      subscribe: () => {
+        telemetrySubscribed = true;
+        return () => undefined;
+      },
+      setBusy: () => {
+        telemetryBusyCalled = true;
+      },
+    } as unknown as TelemetryService;
+
+    const config = makeConfig({ defaultBaseUrl: "http://127.0.0.1:1" });
+    const settings = new SettingsService(config.settingsPath, {
+      baseUrl: "http://127.0.0.1:1",
+      allowRemote: false,
+    });
+    const db = new RunsDatabase(":memory:");
+    const modelProps = new ModelPropsService({ allowRemote: false, timeoutMs: 200 });
+    const suites = loadSuites(config.suitesDir).suites;
+    const runner = new RunManager({ config, settings, modelProps, db, telemetry: strictTelemetry, suites });
+
+    const prepared = await runner.prepare({
+      mode: "single",
+      targetMode: "remote",
+      baseUrl: `${fake.url}/v1`,
+      model: "qwen-plus",
+      apiKey: "sk-secret-key-do-not-save",
+      prompt: "Write a python script",
+      temperature: 0.2,
+      topP: 0.9,
+      maxTokens: 256,
+    });
+    expect(prepared.targetMode).toBe("remote");
+    expect(prepared.hostLocality).toBe("remote");
+    expect(prepared.model.name).toBe("qwen-plus");
+
+    const events: RunEvent[] = [];
+    await runner.run(prepared, (event) => events.push(event));
+
+    expect(telemetrySubscribed).toBe(false);
+    expect(telemetryBusyCalled).toBe(false);
+    expect(fake.requestHeaders[0]?.authorization).toBe("Bearer sk-secret-key-do-not-save");
+
+    const completed = events[events.length - 1];
+    expect(completed?.type).toBe("run.completed");
+    if (completed?.type === "run.completed") {
+      expect(completed.summary.targetMode).toBe("remote");
+      expect(completed.summary.peaks).toEqual({
+        vramMb: null,
+        powerW: null,
+        tempC: null,
+        gpuName: "N/A (remote)",
+      });
+      expect(completed.summary.metrics.ttftMs).toBeGreaterThanOrEqual(0);
+      expect(completed.summary.metrics.decodeTps).toBeGreaterThan(0);
+      expect(completed.summary.metrics.totalTokens).toBe(40);
+    }
+
+    const row = db.listRuns({ sort: "created_at", direction: "desc", limit: 1 })[0];
+    expect(row?.targetMode).toBe("remote");
+    expect(row?.hostLocality).toBe("remote");
+    expect(row?.gpuName).toBe("N/A (remote)");
+    expect(row?.peakVramMb).toBeNull();
+    expect(row?.peakPowerW).toBeNull();
+    expect(row?.peakTempC).toBeNull();
+    expect(JSON.stringify(row)).not.toContain("sk-secret-key-do-not-save");
+    expect(JSON.stringify(events)).not.toContain("sk-secret-key-do-not-save");
+    db.close();
+  });
 });

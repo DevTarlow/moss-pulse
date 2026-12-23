@@ -2,6 +2,7 @@
 
 export type IsoTimestamp = string;
 export type RunMode = "single" | "suite" | "bench";
+export type TargetMode = "local" | "remote";
 export type BenchPreset = "calibration" | "context-sweep" | "concurrency";
 export type HostLocality = "local" | "remote";
 export type DeltaChannel = "thinking" | "output";
@@ -114,6 +115,7 @@ export interface TelemetryFrame {
   /** Epoch milliseconds. */
   at: number;
   simulated: boolean;
+  targetMode?: TargetMode;
   hostLocality?: HostLocality;
   baseUrl?: string;
   gpu: GpuTelemetry;
@@ -173,18 +175,29 @@ export interface Suite {
 
 export interface AppSettings {
   baseUrl: string;
+  targetMode?: TargetMode;
+  remoteBaseUrl?: string;
+  remoteModel?: string;
   logSource: LogSource;
   baselineRunId: string | null;
 }
 
 export interface RunRequest {
   mode: RunMode;
+  targetMode?: TargetMode;
   prompt?: string;
   systemPrompt?: string;
   temperature?: number;
+  topP?: number;
   maxTokens?: number;
+  includeLlamaExtras?: boolean;
+  topK?: number;
+  minP?: number;
+  repeatPenalty?: number;
   suiteId?: string;
   baseUrl?: string;
+  model?: string;
+  apiKey?: string;
   seed?: number;
   cachePrompt?: boolean;
   ignoreEos?: boolean;
@@ -287,6 +300,7 @@ export interface RunRow {
   peakTempC: number | null;
   sparkline: number[];
   runMode?: RunMode;
+  targetMode?: TargetMode;
   baseUrl?: string | null;
   hostLocality?: HostLocality | null;
   systemFingerprint?: string | null;
@@ -325,6 +339,7 @@ export interface RunStepSummary {
 export interface RunSummary {
   runId: string;
   mode: RunMode;
+  targetMode?: TargetMode;
   suiteName: string;
   startedAt: IsoTimestamp;
   completedAt: IsoTimestamp;
@@ -347,6 +362,7 @@ export type RunEvent =
       type: "run.started";
       runId: string;
       mode: RunMode;
+      targetMode?: TargetMode;
       suiteName: string;
       startedAt: IsoTimestamp;
       model: ModelInfo | null;
@@ -421,6 +437,13 @@ export interface HealthResponse {
   uptimeSec: number;
   dbPath: string;
   simulated: boolean;
+  hasRemoteApiKeyEnv?: boolean;
+}
+
+export interface RemoteModelsResponse {
+  models: string[];
+  latencyMs: number;
+  error: string | null;
 }
 
 export interface RunHistoryResponse {

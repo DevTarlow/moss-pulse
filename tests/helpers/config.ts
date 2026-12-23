@@ -16,6 +16,7 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     version: "test",
     defaultBaseUrl: "http://127.0.0.1:9",
     allowRemote: false,
+    remoteApiKey: null,
     simGpu: true,
     simLogs: true,
     simulated: true,

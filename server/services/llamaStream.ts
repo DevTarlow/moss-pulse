@@ -1,5 +1,5 @@
 import { createSseParser } from "../../shared/sse.js";
-import type { Timings, Usage } from "../../shared/types.js";
+import type { TargetMode, Timings, Usage } from "../../shared/types.js";
 import { HttpError } from "./httpError.js";
 
 export interface ChatMessage {
@@ -9,10 +9,17 @@ export interface ChatMessage {
 
 export interface StreamRequest {
   baseUrl: string;
+  targetMode?: TargetMode;
+  apiKey?: string;
   model: string;
   messages: ChatMessage[];
   temperature?: number;
+  topP?: number;
   maxTokens?: number;
+  includeLlamaExtras?: boolean;
+  topK?: number;
+  minP?: number;
+  repeatPenalty?: number;
   seed?: number;
   cachePrompt?: boolean;
   ignoreEos?: boolean;
@@ -277,6 +284,8 @@ function handlePayload(payload: unknown, state: StreamState, handlers: StreamHan
 }
 
 function buildBody(request: StreamRequest): string {
+  const isRemote = request.targetMode === "remote";
+  const includeExtras = isRemote ? request.includeLlamaExtras === true : true;
   const body: Record<string, unknown> = {
     model: request.model,
     messages: request.messages,
@@ -284,21 +293,28 @@ function buildBody(request: StreamRequest): string {
     stream_options: { include_usage: true },
   };
   if (request.temperature !== undefined) body.temperature = request.temperature;
+  if (request.topP !== undefined) body.top_p = request.topP;
   if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
   if (request.seed !== undefined) body.seed = request.seed;
-  if (request.cachePrompt !== undefined) body.cache_prompt = request.cachePrompt;
-  if (request.ignoreEos !== undefined) body.ignore_eos = request.ignoreEos;
-  if (request.timingsPerToken !== undefined) body.timings_per_token = request.timingsPerToken;
+  if (includeExtras) {
+    if (request.topK !== undefined) body.top_k = request.topK;
+    if (request.minP !== undefined) body.min_p = request.minP;
+    if (request.repeatPenalty !== undefined) body.repeat_penalty = request.repeatPenalty;
+    if (request.cachePrompt !== undefined) body.cache_prompt = request.cachePrompt;
+    if (request.ignoreEos !== undefined) body.ignore_eos = request.ignoreEos;
+    if (request.timingsPerToken !== undefined) body.timings_per_token = request.timingsPerToken;
+  }
   if (request.tools && request.tools.length > 0) body.tools = request.tools;
   return JSON.stringify(body);
 }
 
-function statusError(status: number, detail: string): HttpError {
+function statusError(status: number, detail: string, isRemote: boolean): HttpError {
   const snippet = detail.replace(/\s+/g, " ").trim().slice(0, 400);
+  const label = isRemote ? "Remote API" : "llama-server";
   return new HttpError(
     502,
-    "llama_error",
-    `llama-server responded with HTTP ${status}${snippet ? `: ${snippet}` : ""}`,
+    isRemote ? "remote_api_error" : "llama_error",
+    `${label} responded with HTTP ${status}${snippet ? `: ${snippet}` : ""}`,
   );
 }
 
@@ -306,25 +322,30 @@ export async function streamChatCompletion(
   request: StreamRequest,
   handlers: StreamHandlers,
 ): Promise<StreamResult> {
-  const url = `${request.baseUrl}/v1/chat/completions`;
+  const isRemote = request.targetMode === "remote";
+  const url = isRemote ? `${request.baseUrl}/chat/completions` : `${request.baseUrl}/v1/chat/completions`;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "text/event-stream",
+  };
+  if (request.apiKey) {
+    headers.authorization = `Bearer ${request.apiKey}`;
+  }
   let response: Response;
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "text/event-stream",
-      },
+      headers,
       body: buildBody(request),
       signal: request.signal,
     });
   } catch (error) {
-    throw toNetworkError(error);
+    throw toNetworkError(error, isRemote);
   }
 
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
-    throw statusError(response.status, detail);
+    throw statusError(response.status, detail, isRemote);
   }
 
   const contentType = response.headers.get("content-type") ?? "";
@@ -349,7 +370,11 @@ export async function streamChatCompletion(
     const payload: unknown = await response.json().catch(() => null);
     handlePayload(payload, state, handlers);
     if (!state.sawContent && !state.finishReason) {
-      throw new HttpError(502, "llama_stream_empty", "llama-server returned an empty completion.");
+      throw new HttpError(
+        502,
+        isRemote ? "remote_stream_empty" : "llama_stream_empty",
+        `${isRemote ? "Remote API" : "llama-server"} returned an empty completion.`,
+      );
     }
     return {
       usage: state.usage,
@@ -395,7 +420,7 @@ export async function streamChatCompletion(
     consume(parser.end());
     finalizeToolCalls(state, handlers);
   } catch (error) {
-    throw toNetworkError(error);
+    throw toNetworkError(error, isRemote);
   } finally {
     reader.releaseLock();
   }
@@ -404,7 +429,11 @@ export async function streamChatCompletion(
     state.warnings.push(`Ignored ${state.malformedChunks} malformed stream chunk(s).`);
   }
   if (!state.sawContent && !state.finishReason && !state.usage) {
-    throw new HttpError(502, "llama_stream_empty", "llama-server streamed no tokens.");
+    throw new HttpError(
+      502,
+      isRemote ? "remote_stream_empty" : "llama_stream_empty",
+      `${isRemote ? "Remote API" : "llama-server"} streamed no tokens.`,
+    );
   }
   if (!sawDone && !state.finishReason && !state.usage) {
     state.warnings.push("Stream ended without [DONE] or finish_reason.");
@@ -419,12 +448,12 @@ export async function streamChatCompletion(
   };
 }
 
-function toNetworkError(error: unknown): Error {
+function toNetworkError(error: unknown, isRemote: boolean): Error {
   if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) return error;
   if (error instanceof HttpError) return error;
   return new HttpError(
     502,
-    "llama_unreachable",
-    `Could not reach llama-server: ${error instanceof Error ? error.message : String(error)}`,
+    isRemote ? "remote_api_unreachable" : "llama_unreachable",
+    `Could not reach ${isRemote ? "Remote API" : "llama-server"}: ${error instanceof Error ? error.message : String(error)}`,
   );
 }

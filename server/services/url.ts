@@ -93,3 +93,14 @@ export function assertAllowedBaseUrl(value: string, allowRemote: boolean): strin
   }
   return normalized;
 }
+
+/** Validate a user-supplied OpenAI-compatible Remote API base URL (blocks IMDS/link-local targets). */
+export function assertAllowedRemoteApiUrl(value: string): string {
+  const normalized = normalizeBaseUrl(value);
+  if (isBlockedTarget(new URL(normalized).hostname)) {
+    throw new Error(
+      "Link-local, unspecified, and cloud metadata endpoints are not allowed as Remote API URLs.",
+    );
+  }
+  return normalized;
+}

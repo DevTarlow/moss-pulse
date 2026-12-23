@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AppSettings, LogSource } from "../../shared/types.js";
-import { assertAllowedBaseUrl } from "./url.js";
+import type { AppSettings, LogSource, TargetMode } from "../../shared/types.js";
+import { assertAllowedBaseUrl, assertAllowedRemoteApiUrl } from "./url.js";
 
 export interface SettingsDefaults {
   baseUrl: string;
@@ -10,6 +10,9 @@ export interface SettingsDefaults {
 
 export interface SettingsUpdate {
   baseUrl?: string;
+  targetMode?: TargetMode;
+  remoteBaseUrl?: string;
+  remoteModel?: string;
   logSource?: Partial<LogSource>;
   baselineRunId?: string | null;
 }
@@ -35,6 +38,10 @@ function assertLogSource(source: LogSource, allowRemote: boolean): LogSource {
 
 function sanitize(input: Partial<AppSettings>, defaults: SettingsDefaults): AppSettings {
   const baseUrl = assertAllowedBaseUrl(String(input.baseUrl ?? defaults.baseUrl), defaults.allowRemote);
+  const targetMode: TargetMode = input.targetMode === "remote" ? "remote" : "local";
+  const rawRemoteBaseUrl = typeof input.remoteBaseUrl === "string" ? input.remoteBaseUrl.trim() : "";
+  const remoteBaseUrl = rawRemoteBaseUrl ? assertAllowedRemoteApiUrl(rawRemoteBaseUrl) : "";
+  const remoteModel = typeof input.remoteModel === "string" ? input.remoteModel.trim().slice(0, 200) : "";
   const logSource = assertLogSource(
     {
       kind: input.logSource?.kind ?? DEFAULT_LOG_SOURCE.kind,
@@ -47,7 +54,14 @@ function sanitize(input: Partial<AppSettings>, defaults: SettingsDefaults): AppS
     typeof input.baselineRunId === "string" && input.baselineRunId.trim()
       ? input.baselineRunId.trim()
       : null;
-  return { baseUrl, logSource, baselineRunId };
+  return {
+    baseUrl,
+    ...(targetMode !== "local" ? { targetMode } : {}),
+    ...(remoteBaseUrl ? { remoteBaseUrl } : {}),
+    ...(remoteModel ? { remoteModel } : {}),
+    logSource,
+    baselineRunId,
+  };
 }
 
 export class SettingsService {
@@ -77,6 +91,9 @@ export class SettingsService {
       const next = sanitize(
         {
           baseUrl: patch.baseUrl ?? current.baseUrl,
+          targetMode: patch.targetMode ?? current.targetMode,
+          remoteBaseUrl: patch.remoteBaseUrl !== undefined ? patch.remoteBaseUrl : current.remoteBaseUrl,
+          remoteModel: patch.remoteModel !== undefined ? patch.remoteModel : current.remoteModel,
           logSource: { ...current.logSource, ...patch.logSource },
           baselineRunId:
             patch.baselineRunId === undefined ? current.baselineRunId : patch.baselineRunId,

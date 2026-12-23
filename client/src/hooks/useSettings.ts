@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AppSettings, LogSource } from "@shared/types";
+import type { AppSettings, LogSource, TargetMode } from "@shared/types";
 import { apiGet, apiSend, errorMessage } from "../lib/api";
 
 export interface SettingsPatchBody {
   baseUrl?: string;
+  targetMode?: TargetMode;
+  remoteBaseUrl?: string;
+  remoteModel?: string;
   logSource?: Partial<LogSource>;
 }
 

@@ -31,6 +31,7 @@ export async function createContext(config: AppConfig): Promise<AppContext> {
   const telemetry = new TelemetryService({
     simulated: config.simGpu,
     targetBaseUrl: currentSettings.baseUrl,
+    targetMode: currentSettings.targetMode ?? "local",
   });
   const logs = new LogService({ source: currentSettings.logSource, simulated: config.simLogs });
   const runner = new RunManager({
